@@ -6,6 +6,7 @@ import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
 import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
 import { createProject } from "./project.js";
+import { TOY_OPTIC_PARAMS, TOY_OPTIC_DEFAULTS } from "./blocks/thinFilmOrb.js";
 
 function initDawStudio() {
   const stageWrap = document.getElementById("stage-wrap");
@@ -403,6 +404,89 @@ function initDawStudio() {
     ui.isPlaying = !ui.isPlaying;
     updatePlayButton();
   });
+
+  // --- Live Parameter Tuning Panel ---
+  const paramToggle = document.getElementById("param-toggle");
+  const paramPanel = document.getElementById("param-panel");
+  const paramSlidersEl = document.getElementById("param-sliders");
+  const paramResetBtn = document.getElementById("param-reset");
+  const paramCopyBtn = document.getElementById("param-copy");
+
+  const PARAM_SPECS = [
+    { key: "swirlTwist", label: "渦のねじれ", min: 0.0, max: 8.0, step: 0.1, digits: 2 },
+    { key: "ringMix", label: "同心リング比", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
+    { key: "warpAmount", label: "歪み・うねり", min: 0.0, max: 5.0, step: 0.1, digits: 2 },
+    { key: "whiteAmount", label: "白の割合", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
+    { key: "milkVeil", label: "乳白・曇り", min: 0.0, max: 0.85, step: 0.02, digits: 2 },
+    { key: "hollowCore", label: "中央の虚ろ光", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
+    { key: "chromaAberration", label: "色収差 RGB", min: 0.0, max: 0.04, step: 0.001, digits: 3 },
+    { key: "glare", label: "蛍光灯の映り込み", min: 0.0, max: 1.2, step: 0.02, digits: 2 },
+    { key: "flowSpeed", label: "動きの速度", min: 0.0, max: 0.6, step: 0.02, digits: 2 },
+  ];
+
+  function renderParamSliders() {
+    paramSlidersEl.innerHTML = "";
+    PARAM_SPECS.forEach((spec) => {
+      const wrap = document.createElement("label");
+      wrap.className = "block space-y-0.5";
+
+      const head = document.createElement("div");
+      head.className = "flex items-center justify-between text-[11px] font-mono";
+
+      const name = document.createElement("span");
+      name.className = "text-[#525250]";
+      name.textContent = spec.label;
+
+      const valSpan = document.createElement("span");
+      valSpan.className = "tabular-nums text-[#111114] font-semibold";
+      valSpan.textContent = Number(TOY_OPTIC_PARAMS[spec.key]).toFixed(spec.digits);
+
+      head.append(name, valSpan);
+
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = String(spec.min);
+      input.max = String(spec.max);
+      input.step = String(spec.step);
+      input.value = String(TOY_OPTIC_PARAMS[spec.key]);
+      input.className = "w-full accent-[#111114]";
+      input.addEventListener("input", () => {
+        const v = Number(input.value);
+        TOY_OPTIC_PARAMS[spec.key] = v;
+        valSpan.textContent = v.toFixed(spec.digits);
+        renderAtFrame(Math.round(ui.floatFrame));
+      });
+
+      wrap.append(head, input);
+      paramSlidersEl.appendChild(wrap);
+    });
+  }
+
+  paramToggle.addEventListener("click", () => {
+    const hidden = paramPanel.classList.toggle("hidden");
+    paramToggle.setAttribute("aria-expanded", String(!hidden));
+  });
+
+  paramResetBtn.addEventListener("click", () => {
+    Object.assign(TOY_OPTIC_PARAMS, TOY_OPTIC_DEFAULTS);
+    renderParamSliders();
+    renderAtFrame(Math.round(ui.floatFrame));
+  });
+
+  paramCopyBtn.addEventListener("click", async () => {
+    const text = JSON.stringify(TOY_OPTIC_PARAMS, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      paramCopyBtn.textContent = "COPIED";
+      setTimeout(() => {
+        paramCopyBtn.textContent = "COPY";
+      }, 1200);
+    } catch {
+      window.prompt("Parameters JSON:", text);
+    }
+  });
+
+  renderParamSliders();
 
   window.addEventListener("resize", resize);
 

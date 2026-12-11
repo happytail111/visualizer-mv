@@ -1,23 +1,32 @@
 // 2D Perfect-Circle Uncanny Toy / Clown-Optic Specimen Block
 // High-key, bright, childlike toy-factory / clown primary colors (zero dark muddiness),
-// warped hypnotic pinwheel-marble bands, blank porcelain-doll optical center,
-// harsh real-world playroom fluorescent light reflection, and subtle lens chromatic aberration.
+// with live tunable parameters bound to the studio UI panel.
 
 import { constrain, easeOutExpo } from "../engine/p5lite.js";
 
 // Bright, innocent toy / clown / playroom palettes: [colorA, colorB, chalkWhite, rimTint]
 export const UNCANNY_TOY_PALETTES = [
-  // 0: Classic Clown — Cherry Toy Red × Sunshine Yellow × Chalk White
-  ["#F2293A", "#FFD41F", "#FAF9F4", "#E84C5C"],
-  // 1: Playroom Mascot — Vivid Toy Cobalt × Toy Crimson × Milk White
-  ["#1F5BFF", "#F02E52", "#F7FAFF", "#3E6EF2"],
-  // 2: Dollhouse Plastic — Bubblegum Pink × Mint Plastic × Porcelain White
-  ["#FF4D94", "#24DE9E", "#FFF9FC", "#E86DA0"],
-  // 3: Vintage Jester — Clown Orange × Toy Violet × Cream White
-  ["#FF6B1A", "#7B3AFF", "#FFFDF5", "#8F62E6"],
-  // 4: Nursery Toy — Sky Cyan × Canary Lemon × Sterile White
-  ["#18C4F0", "#FFE129", "#F7FDFF", "#46B8DB"],
+  ["#F2293A", "#FFD41F", "#FAF9F4", "#E84C5C"], // 0: Clown Red × Yellow
+  ["#1F5BFF", "#F02E52", "#F7FAFF", "#3E6EF2"], // 1: Playroom Cobalt × Crimson
+  ["#FF4D94", "#24DE9E", "#FFF9FC", "#E86DA0"], // 2: Dollhouse Pink × Mint
+  ["#FF6B1A", "#7B3AFF", "#FFFDF5", "#8F62E6"], // 3: Jester Orange × Violet
+  ["#18C4F0", "#FFE129", "#F7FDFF", "#46B8DB"], // 4: Nursery Cyan × Lemon
 ];
+
+// Live shared shader parameters (tuned from the mobile PARAM panel)
+export const TOY_OPTIC_PARAMS = {
+  swirlTwist: 3.2,
+  ringMix: 0.44,
+  warpAmount: 2.6,
+  whiteAmount: 0.48,
+  milkVeil: 0.22,
+  hollowCore: 0.74,
+  chromaAberration: 0.013,
+  glare: 0.65,
+  flowSpeed: 0.1,
+};
+
+export const TOY_OPTIC_DEFAULTS = { ...TOY_OPTIC_PARAMS };
 
 const DISC_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
@@ -31,9 +40,18 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
   uniform float uTime;
+  uniform float uFlowTime;
   uniform float uSeed;
   uniform float uEnter;
   uniform float uSpinAngle;
+  uniform float uSwirlTwist;
+  uniform float uRingMix;
+  uniform float uWarpAmount;
+  uniform float uWhiteAmount;
+  uniform float uMilkVeil;
+  uniform float uHollowCore;
+  uniform float uChroma;
+  uniform float uGlare;
   uniform vec3 uColA;
   uniform vec3 uColB;
   uniform vec3 uColWhite;
@@ -76,48 +94,45 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  // Evaluates the uncanny warped clown-pinwheel / toy-glass marble pattern at a 2D point
-  vec3 evalUncannyPattern(vec2 p, float nr, float t) {
-    // Slightly off-center optical focal point that subtly drifts (uncanny staring presence)
-    vec2 focus = vec2(sin(t * 0.42 + uSeed) * 0.045, cos(t * 0.36 + uSeed * 1.3) * 0.04);
+  vec3 evalUncannyPattern(vec2 p, float nr, float ft) {
+    vec2 focus = vec2(sin(ft * 4.2 + uSeed) * 0.045, cos(ft * 3.6 + uSeed * 1.3) * 0.04);
     vec2 pf = p - focus;
     float rf = length(pf);
     float af = atan(pf.y, pf.x);
 
-    // Slow hypnotic warped distortion (playful geometry subtly going "wrong")
     vec2 warp = vec2(
-      fbm(pf * 2.4 + vec2(t * 0.09, -t * 0.07) + uSeed),
-      fbm(pf * 2.4 + vec2(-t * 0.06, t * 0.10) + uSeed + 4.1)
+      fbm(pf * 2.4 + vec2(ft * 0.9, -ft * 0.7) + uSeed),
+      fbm(pf * 2.4 + vec2(-ft * 0.6, ft * 1.0) + uSeed + 4.1)
     ) - 0.5;
 
-    // Warped concentric clown-bullseye + twisted pinwheel ribbons (incomprehensible yet childlike)
-    float twist = af + rf * 3.2 + warp.x * 2.6 + sin(t * 0.35 + uSeed) * 0.5;
-    float pinwheel = sin(twist * 3.0 + fbm(pf * 3.2 + warp * 1.8) * 3.2);
-    float rings = sin(rf * 11.5 - t * 0.45 + warp.y * 4.2);
-    float combo = mix(pinwheel, rings, 0.44 + 0.18 * sin(t * 0.25 + uSeed));
+    float twist = af + rf * uSwirlTwist + warp.x * uWarpAmount + sin(ft * 3.5 + uSeed) * 0.5;
+    float pinwheel = sin(twist * 3.0 + fbm(pf * 3.2 + warp * (uWarpAmount * 0.7)) * 3.2);
+    float rings = sin(rf * 11.5 - ft * 4.5 + warp.y * (uWarpAmount * 1.6));
+    float combo = mix(pinwheel, rings, clamp(uRingMix, 0.0, 1.0));
 
-    // Crisp-yet-milky three-way split: Toy Color A, Toy Color B, and Porcelain Chalk White
-    float maskA = smoothstep(0.08, 0.42, combo);
-    float maskB = smoothstep(0.08, 0.42, -combo);
+    float edgeLo = mix(0.02, 0.24, uWhiteAmount);
+    float edgeHi = edgeLo + 0.34;
+    float maskA = smoothstep(edgeLo, edgeHi, combo);
+    float maskB = smoothstep(edgeLo, edgeHi, -combo);
     float whiteBand = 1.0 - clamp(maskA + maskB, 0.0, 1.0);
 
-    // Extra surreal floating marble ribbon of pure chalky white
-    float marbleVein = smoothstep(0.52, 0.74, fbm(pf * 3.0 + warp * 2.4 + vec2(t * 0.06)));
+    float veinThresh = mix(0.88, 0.34, uWhiteAmount);
+    float marbleVein = smoothstep(veinThresh, veinThresh + 0.22, fbm(pf * 3.0 + warp * 2.4 + vec2(ft * 0.6)));
 
     vec3 col = uColWhite;
     col = mix(col, uColA, maskA * 0.92);
     col = mix(col, uColB, maskB * 0.92);
-    col = mix(col, uColWhite, clamp(whiteBand * 0.65 + marbleVein * 0.48, 0.0, 0.88));
+    col = mix(col, uColWhite, clamp(whiteBand * (0.4 + 0.55 * uWhiteAmount) + marbleVein * uWhiteAmount * 0.9, 0.0, 0.92));
 
-    // Uncanny blank bright porcelain-doll "staring" focal ring (NOT dark/black — eerily bright & hollow!)
+    // Blank bright porcelain-doll optical center
     float hollowCore = 1.0 - smoothstep(0.06, 0.26, rf + warp.x * 0.04);
     float stareRing = smoothstep(0.20, 0.25, rf) * (1.0 - smoothstep(0.25, 0.31, rf));
-    col = mix(col, uColWhite * 1.02, hollowCore * 0.74);
-    col = mix(col, mix(uColA, uColB, 0.5), stareRing * 0.42);
+    col = mix(col, uColWhite * 1.02, hollowCore * uHollowCore);
+    col = mix(col, mix(uColA, uColB, 0.5), stareRing * 0.42 * uHollowCore);
 
-    // Subtle milky optical translucency veil (like a vintage frosted plastic/glass doll eye)
-    float milkyLens = pow(1.0 - clamp(nr, 0.0, 1.0), 1.5) * 0.22;
-    col = mix(col, uColWhite, milkyLens);
+    // Milky frosted optical glass veil
+    float milkyLens = (0.35 + 0.65 * pow(1.0 - clamp(nr, 0.0, 1.0), 1.4)) * uMilkVeil;
+    col = mix(col, uColWhite, clamp(milkyLens, 0.0, 0.88));
 
     return col;
   }
@@ -125,51 +140,44 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec2 rawP = (vUv - 0.5) * 2.0;
 
-    // Crisp perfect geometric circle
     float radiusNorm = 0.84;
     float nr = length(rawP) / radiusNorm;
     if (nr > 1.015) discard;
 
     vec2 p = rot2(uSpinAngle) * (rawP / radiusNorm);
 
-    // Real-world vintage camera / optical lens chromatic aberration (subtle RGB split!)
-    float ca = 0.013 * (0.35 + 0.65 * nr);
+    // Subtle RGB lens chromatic aberration
+    float ca = uChroma * (0.35 + 0.65 * nr);
     vec2 caDir = normalize(rawP + 0.0001) * ca;
-    vec3 colR = evalUncannyPattern(p + caDir, nr, uTime);
-    vec3 colG = evalUncannyPattern(p, nr, uTime);
-    vec3 colB = evalUncannyPattern(p - caDir, nr, uTime);
+    vec3 colR = evalUncannyPattern(p + caDir, nr, uFlowTime);
+    vec3 colG = evalUncannyPattern(p, nr, uFlowTime);
+    vec3 colB = evalUncannyPattern(p - caDir, nr, uFlowTime);
     vec3 col = vec3(colR.r, colG.g, colB.b);
 
-    // Light, clean bright glass-toy rim (ZERO dark/black grime — tinted luminous plastic/glass edge!)
+    // Clean bright toy-glass rim
     float rim = smoothstep(0.84, 0.99, nr);
     vec3 brightRim = mix(uColRim, vec3(0.86, 0.88, 0.91), 0.35);
     col = mix(col, brightRim, rim * 0.44);
 
-    // Harsh real-world playroom / hospital fluorescent ceiling-lamp reflection (curved softbox glare)
-    // Gives immediate photographic "real physical toy in a stark lit room" uncanniness
-    vec2 gl1 = rawP - vec2(-0.24, 0.26);
-    gl1 = rot2(0.45) * gl1;
-    float box1 = smoothstep(0.18, 0.04, max(abs(gl1.x) * 1.0, abs(gl1.y) * 2.6)) * 0.38;
+    // Playroom fluorescent ceiling-lamp reflection + curved glass sheen
+    vec2 gl1 = rot2(0.45) * (rawP - vec2(-0.24, 0.26));
+    float box1 = smoothstep(0.18, 0.04, max(abs(gl1.x) * 1.0, abs(gl1.y) * 2.6)) * 0.56;
 
-    vec2 gl2 = rawP - vec2(0.28, -0.22);
-    gl2 = rot2(0.45) * gl2;
-    float box2 = smoothstep(0.12, 0.03, max(abs(gl2.x) * 1.1, abs(gl2.y) * 2.8)) * 0.16;
+    vec2 gl2 = rot2(0.45) * (rawP - vec2(0.28, -0.22));
+    float box2 = smoothstep(0.12, 0.03, max(abs(gl2.x) * 1.1, abs(gl2.y) * 2.8)) * 0.24;
 
-    // Delicate inner curved glass sheen along top-left edge
     float edgeGlare = smoothstep(0.48, 0.92, dot(normalize(rawP + 0.001), normalize(vec2(-0.6, 0.8))))
-                    * smoothstep(0.60, 0.88, nr) * (1.0 - smoothstep(0.91, 0.99, nr)) * 0.34;
+                    * smoothstep(0.60, 0.88, nr) * (1.0 - smoothstep(0.91, 0.99, nr)) * 0.50;
 
-    col += vec3(0.99, 0.995, 1.0) * (box1 + box2 + edgeGlare);
+    col += vec3(0.99, 0.995, 1.0) * (box1 + box2 + edgeGlare) * uGlare;
 
-    // Subtle real-world analog photo micro-grain (kept light & clean, never muddy)
     float grain = (hash21(vUv * 420.0 + floor(uTime * 10.0) * 0.13) - 0.5) * 0.026;
     col = clamp(col + grain, 0.0, 1.0);
 
-    // Crisp anti-aliased perfect circle alpha (light optical translucency)
     float aa = 0.014;
     float mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, nr);
     float enterAlpha = smoothstep(0.0, 0.20, uEnter);
-    float alpha = mask * enterAlpha * mix(0.84, 0.98, rim * 0.5 + box1 * 0.4);
+    float alpha = mask * enterAlpha * mix(0.84, 0.98, rim * 0.5 + box1 * 0.35 * uGlare);
 
     gl_FragColor = vec4(col, alpha);
   }
@@ -180,9 +188,6 @@ function easeOutQuint(x) {
   return 1 - Math.pow(1 - t, 5);
 }
 
-/**
- * 2D Perfect-Circle Uncanny Toy / Clown-Optic Specimen Block.
- */
 export function thinFilmOrb({
   pos = [0, 0, 0],
   radius = 0.85,
@@ -205,9 +210,18 @@ export function thinFilmOrb({
         depthWrite: false,
         uniforms: {
           uTime: { value: 0 },
+          uFlowTime: { value: 0 },
           uSeed: { value: seed },
           uEnter: { value: 1 },
           uSpinAngle: { value: 0 },
+          uSwirlTwist: { value: TOY_OPTIC_PARAMS.swirlTwist },
+          uRingMix: { value: TOY_OPTIC_PARAMS.ringMix },
+          uWarpAmount: { value: TOY_OPTIC_PARAMS.warpAmount },
+          uWhiteAmount: { value: TOY_OPTIC_PARAMS.whiteAmount },
+          uMilkVeil: { value: TOY_OPTIC_PARAMS.milkVeil },
+          uHollowCore: { value: TOY_OPTIC_PARAMS.hollowCore },
+          uChroma: { value: TOY_OPTIC_PARAMS.chromaAberration },
+          uGlare: { value: TOY_OPTIC_PARAMS.glare },
           uColA: { value: new THREE.Color(pal[0]) },
           uColB: { value: new THREE.Color(pal[1]) },
           uColWhite: { value: new THREE.Color(pal[2]) },
@@ -227,7 +241,16 @@ export function thinFilmOrb({
 
     const u = mesh.material.uniforms;
     u.uTime.value = t;
+    u.uFlowTime.value = t * TOY_OPTIC_PARAMS.flowSpeed;
     u.uEnter.value = enterU;
     u.uSpinAngle.value = (1.0 - spinProgress) * Math.PI * 2 * spins;
+    u.uSwirlTwist.value = TOY_OPTIC_PARAMS.swirlTwist;
+    u.uRingMix.value = TOY_OPTIC_PARAMS.ringMix;
+    u.uWarpAmount.value = TOY_OPTIC_PARAMS.warpAmount;
+    u.uWhiteAmount.value = TOY_OPTIC_PARAMS.whiteAmount;
+    u.uMilkVeil.value = TOY_OPTIC_PARAMS.milkVeil;
+    u.uHollowCore.value = TOY_OPTIC_PARAMS.hollowCore;
+    u.uChroma.value = TOY_OPTIC_PARAMS.chromaAberration;
+    u.uGlare.value = TOY_OPTIC_PARAMS.glare;
   };
 }
