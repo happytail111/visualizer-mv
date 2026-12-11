@@ -15,13 +15,14 @@ export const MARBLE_PALETTES = [
 
 // Live shared material parameters (bound to the UI sliders so user can tune in real time)
 export const MARBLE_MATERIAL = {
-  transparency: 0.48,   // 0.00 (opaque) .. 0.90 (clear jelly glass)
-  innerGlow: 0.82,      // 0.00 .. 1.50 (internal luminescence radiating outward)
-  cloudiness: 0.36,     // 0.00 .. 1.00 (milky cataract haze)
-  swirlContrast: 0.95,  // 0.20 .. 1.50 (2-color ribbon strength)
-  gloss: 0.72,          // 0.00 .. 1.50 (wet squishy surface sheen)
-  distortion: 0.24,     // 0.00 .. 0.55 (organic asymmetry)
-  flowSpeed: 0.22,      // 0.00 .. 0.80 (internal swirl speed)
+  transparency: 0.3,    // 0.00 (opaque) .. 0.90 (clear jelly glass)
+  innerGlow: 0.78,      // 0.00 .. 1.50 (internal luminescence radiating outward)
+  cloudiness: 0.0,      // 0.00 .. 1.00 (milky cataract haze)
+  whiteAmount: 0.42,    // 0.00 .. 1.00 (white marbled portion inside every orb)
+  swirlContrast: 1.5,   // 0.20 .. 1.50 (2-color ribbon strength)
+  gloss: 0.88,          // 0.00 .. 1.50 (wet squishy surface sheen)
+  distortion: 0.0,      // 0.00 .. 0.55 (organic asymmetry)
+  flowSpeed: 0.64,      // 0.00 .. 0.80 (internal swirl speed)
 };
 
 export const MARBLE_MATERIAL_DEFAULTS = { ...MARBLE_MATERIAL };
@@ -113,6 +114,7 @@ const MARBLE_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTransparency;
   uniform float uInnerGlow;
   uniform float uCloudiness;
+  uniform float uWhiteAmount;
   uniform float uSwirlContrast;
   uniform float uGloss;
   uniform vec3 uColorA;
@@ -159,8 +161,8 @@ const MARBLE_FRAGMENT_SHADER = /* glsl */ `
     return v;
   }
 
-  // Computes organic 2-color marble ribbon density at a 3D internal coordinate
-  vec2 sampleMarbleLayer(vec3 p, vec3 drift) {
+  // Computes organic 2-color marble ribbon + third white swirl channel at a 3D internal coordinate
+  vec3 sampleMarbleLayer(vec3 p, vec3 drift) {
     vec3 q = vec3(
       fbm(p + drift),
       fbm(p + vec3(5.2, 1.3, 2.8) - drift * 0.8),
@@ -175,9 +177,10 @@ const MARBLE_FRAGMENT_SHADER = /* glsl */ `
     float phase = p.x * 2.7 + p.y * 2.0 - p.z * 1.5 + r.x * 6.2 + q.y * 3.6;
     float ribbon = 0.5 + 0.5 * sin(phase);
     float mixVal = mix(swirl, ribbon, 0.64);
-    // Ribbon filament density (high along vivid swirls, clear gel between them)
     float filament = smoothstep(0.22, 0.84, abs(sin(phase * 0.85 + swirl * 2.4)));
-    return vec2(mixVal, filament);
+    // Dedicated white marble band weaving orthogonally through the 2 colors
+    float whiteField = mix(fbm(p * 1.25 + 2.2 * r + vec3(4.1, -3.3, 2.7)), 0.5 + 0.5 * cos(phase * 1.15 + q.z * 3.8), 0.58);
+    return vec3(mixVal, filament, whiteField);
   }
 
   void main() {
@@ -196,8 +199,8 @@ const MARBLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 pShallow = vLocalPos * 1.38 + refrShallow * 0.22 + seedOff;
     vec3 pDeep = vLocalPos * 1.75 + refrDeep * 0.52 + seedOff + vec3(1.9, -1.2, 0.8);
 
-    vec2 layer1 = sampleMarbleLayer(pShallow, drift);
-    vec2 layer2 = sampleMarbleLayer(pDeep, drift * 0.75);
+    vec3 layer1 = sampleMarbleLayer(pShallow, drift);
+    vec3 layer2 = sampleMarbleLayer(pDeep, drift * 0.75);
 
     // Vivid 2-color pigments with adjustable contrast
     float cMid = 0.5;
@@ -206,9 +209,19 @@ const MARBLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 colShallow = mix(uColorA, uColorB, smoothstep(0.12, 0.88, b1));
     vec3 colDeep = mix(uColorB, uColorA, smoothstep(0.15, 0.85, b2));
 
+    // Distinct white marble portion woven into every orb (independent of cataract cloudiness)
+    vec3 pureMarbleWhite = vec3(0.975, 0.980, 0.988);
+    float wThresh = mix(0.92, 0.34, clamp(uWhiteAmount, 0.0, 1.0));
+    float wSoft = mix(0.16, 0.06, clamp((uSwirlContrast - 0.2) / 1.3, 0.0, 1.0));
+    float whiteMask1 = smoothstep(wThresh - wSoft, wThresh + wSoft, layer1.z);
+    float whiteMask2 = smoothstep(wThresh - wSoft, wThresh + wSoft, layer2.z);
+
+    colShallow = mix(colShallow, pureMarbleWhite, whiteMask1 * 0.94);
+    colDeep = mix(colDeep, pureMarbleWhite, whiteMask2 * 0.85);
+
     // Combine deep & shallow ribbons inside translucent glass
     float ribbonDensity = clamp(mix(layer1.y, layer2.y, 0.45), 0.0, 1.0);
-    vec3 internalColor = mix(colDeep, colShallow, 0.62);
+    vec3 internalColor = mix(colDeep, colShallow, 0.64);
 
     // Clear glass transmission tint (bright white-tinted glass body between ribbons)
     vec3 clearGlass = mix(vec3(0.96, 0.975, 0.99), internalColor, 0.32);
@@ -247,11 +260,12 @@ const MARBLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 finalCol = lit + vec3(0.99, 0.995, 1.0) * (softSheen + wetSpec + rimGlint);
     finalCol = clamp(finalCol, 0.0, 1.0);
 
-    // True optical translucency alpha:
-    // Clearer in the center where light transmits through, denser along ribbons, cataract haze, and Fresnel glass rim
+    // True optical translucency alpha
+    float whiteDensity = max(whiteMask1, whiteMask2) * 0.22;
     float opticalDensity = clamp(
       (1.0 - uTransparency * 0.62) +
       ribbonDensity * uTransparency * 0.36 +
+      whiteDensity +
       haze * 0.28 +
       fresnel * 0.45 +
       (softSheen + wetSpec) * 0.6,
@@ -271,7 +285,7 @@ function easeOutQuint(x) {
 }
 
 /**
- * Creates a translucent, glowing, cloudy, squishy 2-color marble orb block (Three.js 3D).
+ * Creates a translucent, glowing, cloudy, squishy 2-color + white marble orb block (Three.js 3D).
  * Reads live shared `MARBLE_MATERIAL` values every frame so UI sliders update instantly.
  */
 export function marbleOrb({
@@ -312,6 +326,7 @@ export function marbleOrb({
           uTransparency: { value: MARBLE_MATERIAL.transparency },
           uInnerGlow: { value: MARBLE_MATERIAL.innerGlow },
           uCloudiness: { value: MARBLE_MATERIAL.cloudiness },
+          uWhiteAmount: { value: MARBLE_MATERIAL.whiteAmount },
           uSwirlContrast: { value: MARBLE_MATERIAL.swirlContrast },
           uGloss: { value: MARBLE_MATERIAL.gloss },
           uColorA: { value: new THREE.Color(hexA) },
@@ -351,7 +366,6 @@ export function marbleOrb({
 
     const opacity = constrain(enterU / 0.16, 0, 1);
 
-    // Sync live material parameters every frame (responds instantly to UI sliders!)
     const u = mesh.material.uniforms;
     u.uTime.value = t;
     u.uFlowTime.value = t * MARBLE_MATERIAL.flowSpeed * flowScale;
@@ -361,6 +375,7 @@ export function marbleOrb({
     u.uTransparency.value = MARBLE_MATERIAL.transparency;
     u.uInnerGlow.value = MARBLE_MATERIAL.innerGlow;
     u.uCloudiness.value = constrain(MARBLE_MATERIAL.cloudiness + cloudinessBias, 0, 1);
+    u.uWhiteAmount.value = MARBLE_MATERIAL.whiteAmount;
     u.uSwirlContrast.value = MARBLE_MATERIAL.swirlContrast;
     u.uGloss.value = MARBLE_MATERIAL.gloss;
   };

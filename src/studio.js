@@ -416,6 +416,7 @@ function initDawStudio() {
     { key: "transparency", label: "透明感", min: 0.0, max: 0.9, step: 0.02 },
     { key: "innerGlow", label: "内側発光", min: 0.0, max: 1.5, step: 0.02 },
     { key: "cloudiness", label: "白濁", min: 0.0, max: 1.0, step: 0.02 },
+    { key: "whiteAmount", label: "白の割合", min: 0.0, max: 1.0, step: 0.02 },
     { key: "swirlContrast", label: "模様の濃さ", min: 0.2, max: 1.5, step: 0.02 },
     { key: "gloss", label: "艶", min: 0.0, max: 1.5, step: 0.02 },
     { key: "distortion", label: "歪み", min: 0.0, max: 0.55, step: 0.01 },
