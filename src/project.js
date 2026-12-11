@@ -19,17 +19,17 @@ export function createProject() {
         blocks: [
           {
             id: "tf-seq-16",
-            name: "1/16 SPIRAL",
+            name: "1/16 GRID SPIRAL",
             startBeat: 0,
-            durationBeats: 32,
+            durationBeats: 16,
             mode: "3d",
             sticky: true,
             color: "#6A6382",
             fn: thinFilmSequence({
-              layout: "spiral",
+              layout: "squareSpiral",
               stepBeats: 0.25,
-              radius: 0.145,
-              spacing: 0.375,
+              radius: 0.275,
+              spacing: 0.665,
               enterBeats: 0.9,
               clockwise: true,
               seed: 156.16,

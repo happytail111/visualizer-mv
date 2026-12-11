@@ -420,6 +420,72 @@ function generateSpiralOrbSpecs({
   return specs;
 }
 
+function generateSquareSpiralOrbSpecs({
+  maxCount,
+  radius,
+  spacing,
+  clockwise = true,
+  centerOffsetX = 0.5,
+  centerOffsetY = 0.5,
+  seed,
+}) {
+  const rng = makePrng(seed);
+  const dirs = clockwise
+    ? [
+        [0, 1],  // up
+        [1, 0],  // right
+        [0, -1], // down
+        [-1, 0], // left
+      ]
+    : [
+        [0, 1],  // up
+        [-1, 0], // left
+        [0, -1], // down
+        [1, 0],  // right
+      ];
+
+  const specs = [];
+  let gx = 0;
+  let gy = 0;
+  let dirIdx = 0;
+  let legLen = 1;
+  let legStep = 0;
+  let legsDoneAtLen = 0;
+
+  for (let i = 0; i < maxCount; i++) {
+    const x = (gx - centerOffsetX) * spacing;
+    const y = (gy - centerOffsetY) * spacing;
+    const spectrum = ((i * 0.61803398875 + 0.13) % 1 + 1) % 1;
+    const spinDir = i % 2 === 0 ? 1 : -1;
+    const spins = spinDir * (1.05 + rng() * 0.35);
+
+    specs.push({
+      x,
+      y,
+      z: -0.5 + i * 0.004,
+      radius,
+      spectrum,
+      spins,
+      seed: 1.3 + i * 2.17 + rng() * 3.0,
+    });
+
+    gx += dirs[dirIdx][0];
+    gy += dirs[dirIdx][1];
+    legStep += 1;
+    if (legStep >= legLen) {
+      legStep = 0;
+      dirIdx = (dirIdx + 1) % 4;
+      legsDoneAtLen += 1;
+      if (legsDoneAtLen === 2) {
+        legsDoneAtLen = 0;
+        legLen += 1;
+      }
+    }
+  }
+
+  return specs;
+}
+
 export function thinFilmOrb({
   pos = [0, 0, 0],
   radius = 0.85,
@@ -484,17 +550,19 @@ export function thinFilmOrb({
 }
 
 /**
- * Spawns one small thin-film optical orb every `stepBeats` (default 0.25 = 1/16 note).
- * Supports `layout: "spiral"` (equidistant Archimedean spiral from center, uniform size)
- * and `layout: "scatter"`. Uses a single GPU-instanced draw call for 60fps on mobile.
+ * Spawns one thin-film optical orb every `stepBeats` (default 0.25 = 1/16 note).
+ * Supports `layout: "squareSpiral"` (square-grid spiral from center), `"spiral"`, and `"scatter"`.
+ * Uses a single GPU-instanced draw call for 60fps on mobile.
  */
 export function thinFilmSequence({
-  layout = "spiral",
+  layout = "squareSpiral",
   stepBeats = 0.25,
-  radius = 0.145,
-  spacing = 0.375,
+  radius = 0.275,
+  spacing = 0.665,
   startAngle = 0,
   clockwise = true,
+  centerOffsetX = 0.5,
+  centerOffsetY = 0.5,
   minRadius = 0.14,
   maxRadius = 0.24,
   enterBeats = 0.9,
@@ -504,7 +572,17 @@ export function thinFilmSequence({
   seed = 156.16,
 } = {}) {
   const specs =
-    layout === "spiral"
+    layout === "squareSpiral"
+      ? generateSquareSpiralOrbSpecs({
+          maxCount,
+          radius,
+          spacing,
+          clockwise,
+          centerOffsetX,
+          centerOffsetY,
+          seed,
+        })
+      : layout === "spiral"
       ? generateSpiralOrbSpecs({
           maxCount,
           radius,
