@@ -6,7 +6,6 @@ import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
 import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
 import { createProject } from "./project.js";
-import { THIN_FILM_MODES, ACTIVE_THIN_FILM } from "./blocks/thinFilmOrb.js";
 
 function initDawStudio() {
   const stageWrap = document.getElementById("stage-wrap");
@@ -405,39 +404,9 @@ function initDawStudio() {
     updatePlayButton();
   });
 
-  // --- 2D vs 3D Thin Film Mode Switcher ---
-  const studyStrip = document.getElementById("study-strip");
-
-  function renderStudyTabs() {
-    studyStrip.innerHTML = "";
-    THIN_FILM_MODES.forEach((v) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      const active = ACTIVE_THIN_FILM.mode === v.id;
-      btn.className = active
-        ? "px-2.5 py-2 rounded text-xs font-mono font-semibold bg-[#111114] text-white transition"
-        : "px-2.5 py-2 rounded text-xs font-mono font-medium bg-[#F5F5F3] text-[#525250] hover:bg-[#EAEAE6] transition";
-      btn.textContent = v.label;
-      btn.addEventListener("click", () => {
-        ACTIVE_THIN_FILM.mode = v.id;
-        renderStudyTabs();
-        renderAtFrame(Math.round(ui.floatFrame));
-      });
-      studyStrip.appendChild(btn);
-    });
-  }
-
-  renderStudyTabs();
-
   window.addEventListener("resize", resize);
 
-  // External verification & export hooks
-  window.__SET_STUDY__ = (modeId) => {
-    ACTIVE_THIN_FILM.mode = modeId;
-    renderStudyTabs();
-    renderAtFrame(Math.round(ui.floatFrame));
-  };
-
+  // External verification & export hook
   window.__DAW_SEEK__ = (tSec) => {
     ui.manualMode = true;
     ui.floatFrame = Math.round(tSec * FPS);
