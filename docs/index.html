@@ -515,9 +515,9 @@
         <div id="tab-blocks" class="tab-panel hidden space-y-2">
           <div class="flex items-center justify-between gap-1.5 pb-1.5 border-b border-[#ECECE8]">
             <input id="browser-search" type="text" placeholder="ファイルを検索..." class="min-w-0 flex-1 px-2 py-1 rounded border border-[#E4E4E0] bg-[#FAFAF8] text-xs focus:outline-none focus:border-[#1A1A1D]" />
-            <label class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D] cursor-pointer whitespace-nowrap" title="JSONブロック読込">
-              +JSON
-              <input id="block-import-input" type="file" accept=".json,application/json" multiple class="hidden" />
+            <label class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D] cursor-pointer whitespace-nowrap" title="JSON / JSブロック読込">
+              +JSON/JS
+              <input id="block-import-input" type="file" accept=".json,.js,application/json,text/javascript" multiple class="hidden" />
             </label>
             <label class="px-2 py-1 rounded text-[11px] bg-[#E6F4EA] hover:bg-[#D5ECDC] text-[#1E6E42] cursor-pointer whitespace-nowrap" title="WAV音声読込">
               +WAV
@@ -535,10 +535,11 @@
               <span id="local-fs-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]">ブラウザ保存</span>
             </div>
             <p class="text-[11px] text-[#525250] leading-relaxed">
-              PCのフォルダを接続すると、projects / blocks / audio へローカルファイルとしてリアルタイム自動保存されます。
+              PCのフォルダを接続すると、projects / blocks（.json + .js）/ audio へローカルファイルとしてリアルタイム自動保存されます。
             </p>
             <div class="flex items-center gap-1.5">
               <button id="local-fs-connect" type="button" class="px-2.5 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] text-white">フォルダを開く</button>
+              <button id="local-fs-reload" type="button" class="hidden px-2.5 py-1.5 rounded text-xs bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">再読込</button>
               <button id="local-fs-disconnect" type="button" class="hidden px-2 py-1.5 rounded text-xs bg-[#EDEDEA] text-[#1A1A1D]">解除</button>
             </div>
             <div id="local-fs-status" class="text-[11px] text-[#525250]"></div>

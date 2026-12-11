@@ -3,9 +3,12 @@
 // Uses the browser File System Access API (Chrome / Edge / Arc / Brave on PC)
 // to read and write real local files in real time:
 //   <folder>/projects/<id>.json
-//   <folder>/blocks/<id>.json
+//   <folder>/blocks/<id>.json   (metadata, paramDefs, defaults)
+//   <folder>/blocks/<id>.js     (executable JS/GLSL code)
 //   <folder>/audio/<filename>.wav
 // ============================================================================
+
+import { splitPresetFiles, mergePresetFiles } from "../blocks/presets.js";
 
 export function isLocalFsSupported() {
   return typeof window !== "undefined" && typeof window.showDirectoryPicker === "function";
@@ -55,10 +58,13 @@ export class LocalFolderBridge {
   }
 
   async readAll() {
-    if (!this.dirHandle) return { projects: {}, customPresets: {}, audioFiles: [] };
+    if (!this.dirHandle) {
+      return { projects: {}, presets: {}, audioFiles: [], legacyPresetIds: new Set() };
+    }
     const projects = {};
-    const customPresets = {};
+    const presets = {};
     const audioFiles = [];
+    const legacyPresetIds = new Set();
 
     // 1) Read projects/*.json
     try {
@@ -76,23 +82,72 @@ export class LocalFolderBridge {
       }
     } catch {}
 
-    // 2) Read blocks/*.json
+    // 2) Read blocks/*.json + blocks/*.js
     try {
       const bDir = await getSubDir(this.dirHandle, "blocks", false);
+      const jsonEntries = [];
+      const jsFiles = new Map(); // filename -> text
+
       for await (const [name, handle] of bDir.entries()) {
-        if (handle.kind === "file" && name.endsWith(".json")) {
-          try {
+        if (handle.kind !== "file") continue;
+        try {
+          if (name.endsWith(".json")) {
             const f = await handle.getFile();
             const parsed = JSON.parse(await f.text());
             if (parsed && parsed.id) {
-              customPresets[parsed.id] = { ...parsed, source: "custom" };
+              jsonEntries.push({ stem: name.slice(0, -5), parsed });
             }
-          } catch {}
+          } else if (name.endsWith(".js")) {
+            const f = await handle.getFile();
+            jsFiles.set(name, await f.text());
+          }
+        } catch {}
+      }
+
+      const usedJsNames = new Set();
+      for (const { stem, parsed } of jsonEntries) {
+        if (parsed.kind === "group") {
+          presets[parsed.id] = mergePresetFiles(parsed, null);
+          continue;
         }
+        const candidates = [parsed.codeFile, `${parsed.id}.js`, `${stem}.js`].filter(Boolean);
+        let jsText = null;
+        for (const cand of candidates) {
+          if (jsFiles.has(cand)) {
+            jsText = jsFiles.get(cand);
+            usedJsNames.add(cand);
+            break;
+          }
+        }
+        if (jsText === null && (typeof parsed.code === "string" || parsed.baseBuiltinId)) {
+          legacyPresetIds.add(parsed.id);
+        }
+        presets[parsed.id] = mergePresetFiles(parsed, jsText);
+      }
+
+      // Also support standalone blocks/<name>.js without a companion JSON yet
+      for (const [jsName, jsText] of jsFiles.entries()) {
+        if (usedJsNames.has(jsName)) continue;
+        const id = jsName.slice(0, -3);
+        if (!id || presets[id]) continue;
+        presets[id] = mergePresetFiles(
+          {
+            id,
+            name: id,
+            mode: "2d",
+            color: "#527C72",
+            description: "",
+            paramDefs: [],
+            defaults: {},
+            codeFile: jsName,
+          },
+          jsText
+        );
+        legacyPresetIds.add(id);
       }
     } catch {}
 
-    // 3) Read audio/* (.wav, .mp3, .ogg, .m4a)
+    // 3) Read audio/* (.wav, .mp3, .ogg, .m4a, .flac)
     try {
       const aDir = await getSubDir(this.dirHandle, "audio", false);
       for await (const [name, handle] of aDir.entries()) {
@@ -106,7 +161,7 @@ export class LocalFolderBridge {
       }
     } catch {}
 
-    return { projects, customPresets, audioFiles };
+    return { projects, presets, audioFiles, legacyPresetIds };
   }
 
   async writeProject(project) {
@@ -128,21 +183,31 @@ export class LocalFolderBridge {
   }
 
   async writeBlockPreset(preset) {
-    if (!this.dirHandle || !preset || !preset.id || preset.source === "builtin") return false;
+    if (!this.dirHandle || !preset || !preset.id) return false;
     const bDir = await getSubDir(this.dirHandle, "blocks", true);
-    await writeTextFile(bDir, `${preset.id}.json`, JSON.stringify(preset, null, 2) + "\n");
+    const { meta, code } = splitPresetFiles(preset);
+    await writeTextFile(bDir, `${meta.id}.json`, JSON.stringify(meta, null, 2) + "\n");
+    if (code !== null) {
+      await writeTextFile(bDir, meta.codeFile || `${meta.id}.js`, code);
+    }
     return true;
   }
 
   async deleteBlockPreset(presetId) {
     if (!this.dirHandle || !presetId) return false;
+    let deleted = false;
     try {
       const bDir = await getSubDir(this.dirHandle, "blocks", false);
-      await bDir.removeEntry(`${presetId}.json`);
-      return true;
-    } catch {
-      return false;
-    }
+      try {
+        await bDir.removeEntry(`${presetId}.json`);
+        deleted = true;
+      } catch {}
+      try {
+        await bDir.removeEntry(`${presetId}.js`);
+        deleted = true;
+      } catch {}
+    } catch {}
+    return deleted;
   }
 
   async writeAudio(fileName, arrayBuffer) {
@@ -152,12 +217,14 @@ export class LocalFolderBridge {
     return true;
   }
 
-  async writeWorkspaceSnapshot(projects, customPresets) {
+  async writeWorkspaceSnapshot(projects, presets, { skipProjectIds = null, skipPresetIds = null } = {}) {
     if (!this.dirHandle) return;
     for (const proj of Object.values(projects)) {
+      if (skipProjectIds && skipProjectIds.has(proj.id)) continue;
       await this.writeProject(proj);
     }
-    for (const preset of Object.values(customPresets)) {
+    for (const preset of Object.values(presets)) {
+      if (skipPresetIds && skipPresetIds.has(preset.id)) continue;
       await this.writeBlockPreset(preset);
     }
   }

@@ -13,7 +13,7 @@ import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
 import { AudioEngine, drawClipWaveform } from "./engine/audioEngine.js";
 import { createBlankProjectData } from "./project.js";
-import { hydrateProject, resolvePresetRunner, slugifyId } from "./blocks/presets.js";
+import { hydrateProject, resolvePresetRunner, slugifyId, splitPresetFiles } from "./blocks/presets.js";
 import { StudioStore } from "./storage/store.js";
 import { isLocalFsSupported } from "./storage/localFs.js";
 
@@ -22,10 +22,8 @@ const PAUSE_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="cu
 const LAYOUT_STORAGE_KEY = "vt-pane-layout-v1";
 const TRACK_HEAD_W = 164;
 
-function downloadJson(filename, obj) {
-  const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], {
-    type: "application/json",
-  });
+function downloadText(filename, text, mime = "text/plain;charset=utf-8") {
+  const blob = new Blob([text], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -36,7 +34,11 @@ function downloadJson(filename, obj) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function attachRunner(block, preset) {
+function downloadJson(filename, obj) {
+  downloadText(filename, JSON.stringify(obj, null, 2) + "\n", "application/json");
+}
+
+function attachRunner(block, preset, presetMap = null) {
   if (block.mode === "audio") {
     block.fn = null;
     block.onStep = null;
@@ -44,7 +46,7 @@ function attachRunner(block, preset) {
     block.onRender2D = null;
     return;
   }
-  const resolved = resolvePresetRunner(preset);
+  const resolved = resolvePresetRunner(preset, presetMap);
   block.fn = resolved.ok ? resolved.fn : () => {};
   block.onStep = resolved.ok ? resolved.onStep || null : null;
   block.onRender3D = resolved.ok ? resolved.onRender3D || null : null;
@@ -141,6 +143,7 @@ async function initDawStudio() {
   // Files Tab
   const localFsBadge = document.getElementById("local-fs-badge");
   const localFsConnect = document.getElementById("local-fs-connect");
+  const localFsReload = document.getElementById("local-fs-reload");
   const localFsDisconnect = document.getElementById("local-fs-disconnect");
   const localFsStatus = document.getElementById("local-fs-status");
   const projNewBtn = document.getElementById("proj-new-btn");
@@ -753,7 +756,7 @@ async function initDawStudio() {
         durationBeats,
       };
       const preset = pasted.presetId ? store.presets[pasted.presetId] : null;
-      attachRunner(pasted, preset);
+      attachRunner(pasted, preset, store.presets);
 
       targetTrack.blocks.push(pasted);
       newIds.push(pasted.id);
@@ -827,7 +830,6 @@ async function initDawStudio() {
       kind: "group",
       mode: "hybrid",
       color: "#435585",
-      source: "custom",
       originProjectId: daw.id,
       originProjectTitle: daw.title,
       description: `${children.length}個のブロックをまとめたグループ (${groupDuration}拍)`,
@@ -857,7 +859,7 @@ async function initDawStudio() {
       color: groupPreset.color,
       params: {},
     };
-    attachRunner(groupClip, groupPreset);
+    attachRunner(groupClip, groupPreset, store.presets);
     anchorTrack.blocks.push(groupClip);
 
     setSingleSelection(groupClip.id);
@@ -974,7 +976,7 @@ async function initDawStudio() {
       color: preset.color || "#6A6382",
       params: preset.defaults ? JSON.parse(JSON.stringify(preset.defaults)) : {},
     };
-    attachRunner(blk, preset);
+    attachRunner(blk, preset, store.presets);
 
     track.blocks.push(blk);
     setSingleSelection(blk.id);
@@ -1023,36 +1025,100 @@ async function initDawStudio() {
   }
 
   async function ingestDroppedFiles(fileList, targetTrackId = null, dropBeat = 0) {
-    for (const file of Array.from(fileList || [])) {
+    const files = Array.from(fileList || []);
+    const jsByName = new Map();
+    const jsFiles = [];
+    const jsonFiles = [];
+    const audioFiles = [];
+
+    for (const file of files) {
       const lower = file.name.toLowerCase();
       if (/\.(wav|mp3|ogg|m4a|flac)$/.test(lower) || (file.type && file.type.startsWith("audio/"))) {
-        try {
-          const buf = await file.arrayBuffer();
-          const audioId = `audio-${file.name}`;
-          await audioEngine.decodeAndStore(audioId, buf, file.name);
-          await store.saveAudioBlob(audioId, file.name, buf);
-          renderBrowserTree();
-          placeAudioOnTrack(audioId, targetTrackId, dropBeat);
-        } catch (err) {
-          showRuntimeErrors([`WAV読み込み失敗 (${file.name}): ${err.message}`]);
-        }
+        audioFiles.push(file);
+      } else if (lower.endsWith(".js")) {
+        jsFiles.push(file);
+        jsByName.set(file.name, await file.text());
       } else if (lower.endsWith(".json")) {
-        try {
-          const text = await file.text();
-          const parsed = JSON.parse(text);
-          const res = await store.importBundle(parsed);
-          await store.persist();
-          if (res.kind === "project") {
-            loadProjectIntoEngine(store.getActiveProject());
-            projIoStatus.textContent = `プロジェクト読込: ${file.name}`;
-          } else {
-            renderBrowserTree();
-            placePresetOnTrack(res.id, targetTrackId, dropBeat);
-            projIoStatus.textContent = `ブロック読込: ${file.name}`;
+        jsonFiles.push(file);
+      }
+    }
+
+    for (const file of audioFiles) {
+      try {
+        const buf = await file.arrayBuffer();
+        const audioId = `audio-${file.name}`;
+        await audioEngine.decodeAndStore(audioId, buf, file.name);
+        await store.saveAudioBlob(audioId, file.name, buf);
+        renderBrowserTree();
+        placeAudioOnTrack(audioId, targetTrackId, dropBeat);
+      } catch (err) {
+        showRuntimeErrors([`WAV読み込み失敗 (${file.name}): ${err.message}`]);
+      }
+    }
+
+    const consumedJsNames = new Set();
+    for (const file of jsonFiles) {
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const stem = file.name.slice(0, -5);
+        const candidates = [parsed.codeFile, parsed.id ? `${parsed.id}.js` : null, `${stem}.js`].filter(Boolean);
+        let pairedJs = null;
+        for (const cand of candidates) {
+          if (jsByName.has(cand)) {
+            pairedJs = jsByName.get(cand);
+            consumedJsNames.add(cand);
+            break;
           }
-        } catch (err) {
-          showRuntimeErrors([`JSON読み込み失敗 (${file.name}): ${err.message}`]);
         }
+        const res = await store.importBundle(parsed, pairedJs);
+        await store.persist();
+        if (res.kind === "project") {
+          loadProjectIntoEngine(store.getActiveProject());
+          projIoStatus.textContent = `プロジェクト読込: ${file.name}`;
+        } else {
+          renderBrowserTree();
+          placePresetOnTrack(res.id, targetTrackId, dropBeat);
+          projIoStatus.textContent = `ブロック読込: ${file.name}`;
+        }
+      } catch (err) {
+        showRuntimeErrors([`JSON読み込み失敗 (${file.name}): ${err.message}`]);
+      }
+    }
+
+    for (const file of jsFiles) {
+      if (consumedJsNames.has(file.name)) continue;
+      try {
+        const code = jsByName.get(file.name) || "";
+        const id = file.name.slice(0, -3);
+        const existing = store.presets[id];
+        if (existing) {
+          await store.putPreset({ ...existing, code, codeFile: file.name });
+          await store.persist();
+          const prevFrame = Math.round(ui.floatFrame);
+          loadProjectIntoEngine(store.getActiveProject());
+          ui.floatFrame = Math.min(timeline.totalFrames, prevFrame);
+          renderAtFrame(ui.floatFrame);
+          projIoStatus.textContent = `ブロックコード更新: ${file.name}`;
+        } else {
+          const created = await store.putPreset({
+            id,
+            name: id,
+            mode: "2d",
+            color: "#527C72",
+            description: "",
+            paramDefs: [],
+            defaults: {},
+            codeFile: file.name,
+            code,
+          });
+          await store.persist();
+          renderBrowserTree();
+          placePresetOnTrack(created.id, targetTrackId, dropBeat);
+          projIoStatus.textContent = `JSブロック読込: ${file.name}`;
+        }
+      } catch (err) {
+        showRuntimeErrors([`JS読み込み失敗 (${file.name}): ${err.message}`]);
       }
     }
   }
@@ -1837,7 +1903,7 @@ async function initDawStudio() {
       name: `${src.name} コピー`,
       startBeat: Math.min(daw.totalBeats - 1, +(src.startBeat + 1).toFixed(3)),
     };
-    attachRunner(clone, preset);
+    attachRunner(clone, preset, store.presets);
     found.track.blocks.push(clone);
     setSingleSelection(clone.id);
     renderDawTracks();
@@ -1891,31 +1957,16 @@ async function initDawStudio() {
     const newName = window.prompt("プリセット名を入力", `${found.block.name} プリセット`);
     if (!newName || !newName.trim()) return;
 
-    const newPreset =
-      srcPreset.source === "custom" && !srcPreset.baseBuiltinId
-        ? {
-            ...JSON.parse(JSON.stringify(srcPreset)),
-            id: slugifyId(newName, "blk"),
-            name: newName.trim(),
-            originProjectId: daw.id,
-            originProjectTitle: daw.title,
-            defaults: JSON.parse(JSON.stringify(found.block.params || {})),
-            source: "custom",
-          }
-        : {
-            id: slugifyId(newName, "blk"),
-            name: newName.trim(),
-            mode: found.block.mode,
-            color: found.block.color || srcPreset.color,
-            source: "custom",
-            baseBuiltinId: srcPreset.baseBuiltinId || srcPreset.id,
-            originProjectId: daw.id,
-            originProjectTitle: daw.title,
-            description: `${srcPreset.name} プリセット`,
-            paramDefs: JSON.parse(JSON.stringify(srcPreset.paramDefs || [])),
-            defaults: JSON.parse(JSON.stringify(found.block.params || {})),
-            code: "",
-          };
+    const newId = slugifyId(newName, "blk");
+    const newPreset = {
+      ...JSON.parse(JSON.stringify(srcPreset)),
+      id: newId,
+      name: newName.trim(),
+      originProjectId: daw.id,
+      originProjectTitle: daw.title,
+      defaults: JSON.parse(JSON.stringify(found.block.params || {})),
+      codeFile: srcPreset.kind === "group" ? undefined : `${newId}.js`,
+    };
 
     await store.putPreset(newPreset);
     found.block.presetId = newPreset.id;
@@ -1928,7 +1979,7 @@ async function initDawStudio() {
     browserTreeEl.innerHTML = "";
     const q = (ui.browserFilter || "").trim().toLowerCase();
 
-    // Organize presets into folders: Built-in, each Project folder, Templates/Other
+    // Organize presets into folders: each Project folder and shared blocks/
     const folders = new Map();
     const ensureFolder = (key, label, iconType = "folder") => {
       if (!folders.has(key)) folders.set(key, { key, label, iconType, items: [] });
@@ -1940,13 +1991,11 @@ async function initDawStudio() {
       if (q && !preset.name.toLowerCase().includes(q) && !(preset.originProjectTitle || "").toLowerCase().includes(q)) {
         continue;
       }
-      if (preset.source === "builtin") {
-        ensureFolder("builtin", "Built-in").items.push({ kind: "preset", data: preset });
-      } else if (preset.originProjectTitle) {
+      if (preset.originProjectTitle) {
         const fKey = `proj:${preset.originProjectId || preset.originProjectTitle}`;
         ensureFolder(fKey, preset.originProjectTitle).items.push({ kind: "preset", data: preset });
       } else {
-        ensureFolder("templates", "テンプレート").items.push({ kind: "preset", data: preset });
+        ensureFolder("blocks", "blocks").items.push({ kind: "preset", data: preset });
       }
     }
 
@@ -2066,31 +2115,36 @@ async function initDawStudio() {
             });
             acts.appendChild(addB);
 
-            if (preset.source === "custom") {
-              const dlB = document.createElement("button");
-              dlB.type = "button";
-              dlB.textContent = "↓";
-              dlB.title = "JSON保存";
-              dlB.className = "w-5 h-5 rounded bg-[#E4E4E0] text-[#1A1A1D] text-[10px] flex items-center justify-center";
-              dlB.addEventListener("click", (e) => {
-                e.stopPropagation();
-                downloadJson(`${preset.id}.json`, preset);
-              });
-              acts.appendChild(dlB);
+            const dlB = document.createElement("button");
+            dlB.type = "button";
+            dlB.textContent = "↓";
+            dlB.title = preset.kind === "group" ? "JSON保存" : "JSON + JS保存";
+            dlB.className = "w-5 h-5 rounded bg-[#E4E4E0] text-[#1A1A1D] text-[10px] flex items-center justify-center";
+            dlB.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const { meta, code } = splitPresetFiles(preset);
+              downloadJson(`${meta.id}.json`, meta);
+              if (code !== null) {
+                setTimeout(() => {
+                  downloadText(meta.codeFile || `${meta.id}.js`, code, "text/javascript;charset=utf-8");
+                }, 120);
+              }
+            });
+            acts.appendChild(dlB);
 
-              const delB = document.createElement("button");
-              delB.type = "button";
-              delB.textContent = "×";
-              delB.title = "削除";
-              delB.className = "w-5 h-5 rounded hover:bg-[#FEE2E2] text-[#B91C1C] text-xs flex items-center justify-center";
-              delB.addEventListener("click", async (e) => {
-                e.stopPropagation();
-                await store.deletePreset(preset.id);
-                renderBrowserTree();
-                scheduleSave();
-              });
-              acts.appendChild(delB);
-            }
+            const delB = document.createElement("button");
+            delB.type = "button";
+            delB.textContent = "×";
+            delB.title = "削除";
+            delB.className = "w-5 h-5 rounded hover:bg-[#FEE2E2] text-[#B91C1C] text-xs flex items-center justify-center";
+            delB.addEventListener("click", async (e) => {
+              e.stopPropagation();
+              if (!window.confirm(`ブロック「${preset.name}」を削除しますか？`)) return;
+              await store.deletePreset(preset.id);
+              renderBrowserTree();
+              scheduleSave();
+            });
+            acts.appendChild(delB);
 
             row.append(left, acts);
             listWrap.appendChild(row);
@@ -2167,10 +2221,12 @@ async function initDawStudio() {
     if (store.localFs.connected) {
       localFsBadge.textContent = `接続中: ${store.localFs.folderName}`;
       localFsBadge.className = "text-[10px] px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6E42]";
+      localFsReload.classList.remove("hidden");
       localFsDisconnect.classList.remove("hidden");
     } else {
       localFsBadge.textContent = isLocalFsSupported() ? "ブラウザ保存" : "JSONモード";
       localFsBadge.className = "text-[10px] px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]";
+      localFsReload.classList.add("hidden");
       localFsDisconnect.classList.add("hidden");
     }
     if (message) localFsStatus.textContent = message;
@@ -2184,13 +2240,33 @@ async function initDawStudio() {
         await audioEngine.decodeAndStore(af.id, af.data, af.name);
       });
       loadProjectIntoEngine(store.getActiveProject());
-      updateLocalFsUi(`接続完了 (${res.folderName}): 編集内容はリアルタイム自動保存されます`);
+      updateLocalFsUi(
+        `接続完了 (${res.folderName}): projects/・blocks/（${res.totalBlocks}件の .json + .js）を同期しました`
+      );
     } catch (err) {
       if (err && err.name === "AbortError") {
         localFsStatus.textContent = "";
       } else {
         localFsStatus.textContent = err.message || String(err);
       }
+    }
+  });
+
+  localFsReload.addEventListener("click", async () => {
+    try {
+      localFsStatus.textContent = "ローカルフォルダを再読込中...";
+      const prevFrame = Math.round(ui.floatFrame);
+      const res = await store.reloadLocalFolder(async (af) => {
+        await audioEngine.decodeAndStore(af.id, af.data, af.name);
+      });
+      loadProjectIntoEngine(store.getActiveProject());
+      ui.floatFrame = Math.min(timeline.totalFrames, prevFrame);
+      renderAtFrame(ui.floatFrame);
+      updateLocalFsUi(
+        `再読込完了 (${res.folderName}): ブロック ${res.loadedBlocks}件 / プロジェクト ${res.loadedProjects}件`
+      );
+    } catch (err) {
+      localFsStatus.textContent = err.message || String(err);
     }
   });
 

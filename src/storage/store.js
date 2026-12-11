@@ -1,16 +1,17 @@
 // ============================================================================
 // src/storage/store.js — Local Persistence (IndexedDB + File System Access API)
-// Stores Projects, Decoupled Block Presets, and WAV Audio Blobs locally,
+// Stores Projects, Unified File-Based Blocks (.json + .js), and WAV Audio Blobs,
 // with real-time disk sync whenever a PC local folder is connected.
 // ============================================================================
 
-import { BUILTIN_PRESETS, createDefaultPresetMap } from "../blocks/presets.js";
+import { mergePresetFiles } from "../blocks/presets.js";
 import { createDefaultProjectData } from "../project.js";
 import { LocalFolderBridge } from "./localFs.js";
 
 const DB_NAME = "mv-studio-db";
 const DB_VERSION = 2;
 const LS_FALLBACK_KEY = "mv-studio-state-v1";
+const STATE_SCHEMA_VERSION = 3;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -95,7 +96,7 @@ async function fetchRepoSeedData() {
     if (!mRes.ok) return null;
     const manifest = await mRes.json();
     const projects = {};
-    const customPresets = {};
+    const presets = {};
 
     await Promise.all(
       (manifest.projects || []).map(async (id) => {
@@ -113,18 +114,41 @@ async function fetchRepoSeedData() {
       (manifest.blocks || []).map(async (id) => {
         try {
           const r = await fetch(`./data/blocks/${encodeURIComponent(id)}.json`, { cache: "no-cache" });
-          if (r.ok) {
-            const b = await r.json();
-            if (b && b.id) customPresets[b.id] = { ...b, source: "custom" };
+          if (!r.ok) return;
+          const meta = await r.json();
+          if (!meta || !meta.id) return;
+
+          let jsText = null;
+          if (meta.kind !== "group") {
+            const jsName = meta.codeFile || `${meta.id}.js`;
+            try {
+              const jr = await fetch(`./data/blocks/${encodeURIComponent(jsName)}`, { cache: "no-cache" });
+              if (jr.ok) jsText = await jr.text();
+            } catch {}
           }
+          presets[meta.id] = mergePresetFiles(meta, jsText);
         } catch {}
       })
     );
 
-    return { projects, customPresets };
+    return { projects, presets };
   } catch {
     return null;
   }
+}
+
+function migrateLegacyPreset(preset, seedPresets) {
+  const clean = mergePresetFiles(preset);
+  if (clean.kind !== "group" && !clean.code) {
+    const fallbackId = preset.baseBuiltinId || preset.id;
+    const seed = seedPresets && seedPresets[fallbackId];
+    if (seed && seed.code) {
+      clean.code = seed.code;
+    }
+  }
+  delete clean.baseBuiltinId;
+  delete clean.source;
+  return clean;
 }
 
 function ensureAudioTrack(proj) {
@@ -146,47 +170,62 @@ function ensureAudioTrack(proj) {
 export class StudioStore {
   constructor() {
     this.projects = {};
-    this.presets = createDefaultPresetMap();
+    this.presets = {};
+    this.seedPresets = {};
     this.audioMeta = {}; // audioId -> { id, name }
     this.activeProjectId = "thin-film-156";
     this.localFs = new LocalFolderBridge();
   }
 
   async init() {
-    const defaultPresets = createDefaultPresetMap();
     const saved = await readRawState();
     const repoSeed = await fetchRepoSeedData();
+    const seedPresets = (repoSeed && repoSeed.presets) || {};
+    this.seedPresets = seedPresets;
 
-    const mergedPresets = { ...defaultPresets };
-    if (repoSeed && repoSeed.customPresets) {
-      Object.assign(mergedPresets, repoSeed.customPresets);
-    }
-    if (saved && saved.customPresets) {
-      for (const [id, preset] of Object.entries(saved.customPresets)) {
-        if (preset && preset.source !== "builtin") {
-          mergedPresets[id] = { ...preset, source: "custom" };
+    const mergedPresets = {};
+    const savedPresetMap = saved && (saved.presets || saved.customPresets);
+
+    if (!saved || (saved.version || 0) < STATE_SCHEMA_VERSION) {
+      // Initial launch or migrating from pre-v3 (when some blocks were built-in):
+      // seed all repo file-based blocks first, then overlay user's saved blocks.
+      for (const [id, p] of Object.entries(seedPresets)) {
+        mergedPresets[id] = JSON.parse(JSON.stringify(p));
+      }
+      if (savedPresetMap && typeof savedPresetMap === "object") {
+        for (const [id, p] of Object.entries(savedPresetMap)) {
+          if (p && p.id) {
+            mergedPresets[id] = migrateLegacyPreset(p, seedPresets);
+          }
+        }
+      }
+    } else if (savedPresetMap && typeof savedPresetMap === "object") {
+      for (const [id, p] of Object.entries(savedPresetMap)) {
+        if (p && p.id) {
+          mergedPresets[id] = migrateLegacyPreset(p, seedPresets);
+        }
+      }
+      if (Object.keys(mergedPresets).length === 0) {
+        for (const [id, p] of Object.entries(seedPresets)) {
+          mergedPresets[id] = JSON.parse(JSON.stringify(p));
         }
       }
     }
-    for (const bp of BUILTIN_PRESETS) {
-      mergedPresets[bp.id] = JSON.parse(JSON.stringify(bp));
-    }
+
     this.presets = mergedPresets;
 
     const mergedProjects = {};
-    if (repoSeed && repoSeed.projects && Object.keys(repoSeed.projects).length > 0) {
+    if (saved && saved.projects && Object.keys(saved.projects).length > 0) {
+      for (const [id, proj] of Object.entries(saved.projects)) {
+        if (proj && proj.id) mergedProjects[id] = ensureAudioTrack(proj);
+      }
+    } else if (repoSeed && repoSeed.projects && Object.keys(repoSeed.projects).length > 0) {
       for (const [id, proj] of Object.entries(repoSeed.projects)) {
         mergedProjects[id] = ensureAudioTrack(proj);
       }
     } else {
       const defProj = createDefaultProjectData();
       mergedProjects[defProj.id] = defProj;
-    }
-
-    if (saved && saved.projects && Object.keys(saved.projects).length > 0) {
-      for (const [id, proj] of Object.entries(saved.projects)) {
-        if (proj && proj.id) mergedProjects[id] = ensureAudioTrack(proj);
-      }
     }
     this.projects = mergedProjects;
 
@@ -226,43 +265,93 @@ export class StudioStore {
     }
   }
 
+  async _ingestAudioFiles(audioFiles, onAudioFile) {
+    if (!audioFiles || audioFiles.length === 0) return;
+    for (const af of audioFiles) {
+      this.audioMeta[af.id] = { id: af.id, name: af.name };
+      try {
+        await idbPut("audio", { id: af.id, name: af.name, data: af.data.slice(0), updatedAt: Date.now() });
+      } catch {}
+      if (typeof onAudioFile === "function") {
+        await onAudioFile(af);
+      }
+    }
+  }
+
   async connectLocalFolder(onAudioFile) {
     const folderName = await this.localFs.connect();
     const loaded = await this.localFs.readAll();
 
-    for (const [id, p] of Object.entries(loaded.customPresets)) {
-      this.presets[id] = p;
-    }
-    for (const [id, proj] of Object.entries(loaded.projects)) {
-      this.projects[id] = ensureAudioTrack(proj);
-    }
-    if (loaded.audioFiles.length > 0 && typeof onAudioFile === "function") {
-      for (const af of loaded.audioFiles) {
-        this.audioMeta[af.id] = { id: af.id, name: af.name };
-        try {
-          await idbPut("audio", { id: af.id, name: af.name, data: af.data.slice(0), updatedAt: Date.now() });
-        } catch {}
-        await onAudioFile(af);
+    const loadedPresetIds = new Set();
+    for (const [id, p] of Object.entries(loaded.presets)) {
+      this.presets[id] = migrateLegacyPreset(p, this.seedPresets);
+      if (!loaded.legacyPresetIds.has(id)) {
+        loadedPresetIds.add(id);
       }
     }
 
-    // Write current local projects & custom presets into folder if empty / to sync
-    await this.localFs.writeWorkspaceSnapshot(this.projects, this.getCustomPresets());
+    const loadedProjectIds = new Set();
+    for (const [id, proj] of Object.entries(loaded.projects)) {
+      this.projects[id] = ensureAudioTrack(proj);
+      loadedProjectIds.add(id);
+    }
+
+    await this._ingestAudioFiles(loaded.audioFiles, onAudioFile);
+
+    // Populate missing files & migrate any legacy single-JSON blocks into .json + .js pairs
+    await this.localFs.writeWorkspaceSnapshot(this.projects, this.getAllPresets(), {
+      skipProjectIds: loadedProjectIds,
+      skipPresetIds: loadedPresetIds,
+    });
     await this.persist();
     return {
       folderName,
       loadedProjects: Object.keys(loaded.projects).length,
-      loadedBlocks: Object.keys(loaded.customPresets).length,
+      loadedBlocks: Object.keys(loaded.presets).length,
+      totalBlocks: Object.keys(this.presets).length,
       loadedAudio: loaded.audioFiles.length,
     };
   }
 
-  getCustomPresets() {
+  async reloadLocalFolder(onAudioFile) {
+    if (!this.localFs.connected) {
+      throw new Error("ローカルフォルダが接続されていません");
+    }
+    const loaded = await this.localFs.readAll();
+
+    if (Object.keys(loaded.presets).length > 0) {
+      const nextPresets = {};
+      for (const [id, p] of Object.entries(loaded.presets)) {
+        nextPresets[id] = migrateLegacyPreset(p, this.seedPresets);
+      }
+      this.presets = nextPresets;
+    }
+
+    if (Object.keys(loaded.projects).length > 0) {
+      const nextProjects = {};
+      for (const [id, proj] of Object.entries(loaded.projects)) {
+        nextProjects[id] = ensureAudioTrack(proj);
+      }
+      this.projects = nextProjects;
+      if (!this.projects[this.activeProjectId]) {
+        this.activeProjectId = Object.keys(this.projects)[0];
+      }
+    }
+
+    await this._ingestAudioFiles(loaded.audioFiles, onAudioFile);
+    await this.persist();
+    return {
+      folderName: this.localFs.folderName,
+      loadedProjects: Object.keys(loaded.projects).length,
+      loadedBlocks: Object.keys(loaded.presets).length,
+      loadedAudio: loaded.audioFiles.length,
+    };
+  }
+
+  getAllPresets() {
     const out = {};
     for (const [id, p] of Object.entries(this.presets)) {
-      if (p && p.source !== "builtin") {
-        out[id] = JSON.parse(JSON.stringify(p));
-      }
+      if (p) out[id] = JSON.parse(JSON.stringify(p));
     }
     return out;
   }
@@ -290,17 +379,18 @@ export class StudioStore {
   }
 
   async putPreset(presetData) {
-    this.presets[presetData.id] = JSON.parse(JSON.stringify(presetData));
-    if (this.localFs.connected && presetData.source !== "builtin") {
+    const clean = migrateLegacyPreset(presetData, this.seedPresets);
+    this.presets[clean.id] = clean;
+    if (this.localFs.connected) {
       try {
-        await this.localFs.writeBlockPreset(presetData);
+        await this.localFs.writeBlockPreset(clean);
       } catch {}
     }
+    return clean;
   }
 
   async deletePreset(presetId) {
-    const p = this.presets[presetId];
-    if (!p || p.source === "builtin") return false;
+    if (!this.presets[presetId]) return false;
     delete this.presets[presetId];
     if (this.localFs.connected) {
       await this.localFs.deleteBlockPreset(presetId);
@@ -310,10 +400,10 @@ export class StudioStore {
 
   async persist() {
     const ok = await writeRawState({
-      version: 2,
+      version: STATE_SCHEMA_VERSION,
       activeProjectId: this.activeProjectId,
       projects: this.projects,
-      customPresets: this.getCustomPresets(),
+      presets: this.getAllPresets(),
       savedAt: new Date().toISOString(),
     });
     if (this.localFs.connected) {
@@ -337,7 +427,7 @@ export class StudioStore {
     const presets = {};
     for (const id of usedIds) {
       const p = this.presets[id];
-      if (p && p.source !== "builtin") {
+      if (p) {
         presets[id] = JSON.parse(JSON.stringify(p));
       }
     }
@@ -350,15 +440,15 @@ export class StudioStore {
     };
   }
 
-  async importBundle(parsed) {
+  async importBundle(parsed, jsCode = null) {
     if (!parsed || typeof parsed !== "object") {
       throw new Error("JSONの形式が正しくありません");
     }
     if (parsed.format === "mv-studio-bundle-v1" && parsed.project) {
       if (parsed.presets && typeof parsed.presets === "object") {
         for (const [id, p] of Object.entries(parsed.presets)) {
-          if (p && p.source !== "builtin") {
-            await this.putPreset({ ...p, id, source: "custom" });
+          if (p) {
+            await this.putPreset({ ...p, id });
           }
         }
       }
@@ -374,10 +464,15 @@ export class StudioStore {
     }
     if (
       parsed.name &&
-      (typeof parsed.code === "string" || parsed.baseBuiltinId || parsed.kind === "group")
+      (typeof parsed.code === "string" ||
+        typeof jsCode === "string" ||
+        parsed.codeFile ||
+        parsed.baseBuiltinId ||
+        parsed.kind === "group")
     ) {
       const id = parsed.id || `blk-${Date.now().toString(36)}`;
-      await this.putPreset({ ...parsed, id, source: "custom" });
+      const merged = mergePresetFiles({ ...parsed, id }, jsCode);
+      await this.putPreset(merged);
       return { kind: "preset", id };
     }
     throw new Error("プロジェクトまたはブロックプリセットのJSONではありません");

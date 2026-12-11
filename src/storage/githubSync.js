@@ -1,11 +1,14 @@
 // ============================================================================
 // src/storage/githubSync.js — Direct GitHub Contents API Sync
-// Syncs decoupled JSON files under:
+// Syncs decoupled files under:
 //   data/manifest.json
 //   data/projects/<project-id>.json
 //   data/blocks/<preset-id>.json
+//   data/blocks/<preset-id>.js
 // Token is kept strictly in browser localStorage and only sent to api.github.com.
 // ============================================================================
+
+import { splitPresetFiles, mergePresetFiles } from "../blocks/presets.js";
 
 const GH_CFG_KEY = "mv-studio-gh-sync-v1";
 
@@ -125,7 +128,7 @@ async function ghPutFile(cfg, path, textContent, message) {
 }
 
 /**
- * Pulls decoupled data/manifest.json, data/projects/*.json, and data/blocks/*.json from GitHub.
+ * Pulls decoupled data/manifest.json, data/projects/*.json, and data/blocks/*.{json,js} from GitHub.
  */
 export async function pullFromGitHub(cfg) {
   const manifestFile = await ghGetFile(cfg, "data/manifest.json");
@@ -134,7 +137,7 @@ export async function pullFromGitHub(cfg) {
   }
   const manifest = JSON.parse(manifestFile.content);
   const projects = {};
-  const customPresets = {};
+  const presets = {};
 
   for (const id of manifest.projects || []) {
     const f = await ghGetFile(cfg, `data/projects/${id}.json`);
@@ -147,37 +150,53 @@ export async function pullFromGitHub(cfg) {
   for (const id of manifest.blocks || []) {
     const f = await ghGetFile(cfg, `data/blocks/${id}.json`);
     if (f) {
-      const b = JSON.parse(f.content);
-      if (b && b.id) customPresets[b.id] = { ...b, source: "custom" };
+      const meta = JSON.parse(f.content);
+      if (!meta || !meta.id) continue;
+      let jsText = null;
+      if (meta.kind !== "group") {
+        const jsName = meta.codeFile || `${meta.id}.js`;
+        const jf = await ghGetFile(cfg, `data/blocks/${jsName}`);
+        if (jf) jsText = jf.content;
+      }
+      presets[meta.id] = mergePresetFiles(meta, jsText);
     }
   }
 
   return {
     manifest,
     projects,
-    customPresets,
+    presets,
     counts: {
       projects: Object.keys(projects).length,
-      blocks: Object.keys(customPresets).length,
+      blocks: Object.keys(presets).length,
     },
   };
 }
 
 /**
- * Pushes all local projects & custom block presets to GitHub under data/projects/ and data/blocks/.
+ * Pushes all projects & block presets (.json + .js) to GitHub under data/projects/ and data/blocks/.
  */
-export async function pushToGitHub(cfg, { projects, customPresets }, onProgress = () => {}) {
+export async function pushToGitHub(cfg, { projects, presets }, onProgress = () => {}) {
   const projectIds = Object.keys(projects).sort();
-  const blockIds = Object.keys(customPresets).sort();
+  const blockIds = Object.keys(presets).sort();
   let updated = 0;
   let skipped = 0;
 
   for (const id of blockIds) {
+    const { meta, code } = splitPresetFiles(presets[id]);
     onProgress(`blocks/${id}.json を確認中...`);
-    const text = JSON.stringify(customPresets[id], null, 2) + "\n";
-    const r = await ghPutFile(cfg, `data/blocks/${id}.json`, text, `Save block preset: ${id}`);
+    const metaText = JSON.stringify(meta, null, 2) + "\n";
+    const r = await ghPutFile(cfg, `data/blocks/${id}.json`, metaText, `Save block metadata: ${id}`);
     if (r.skipped) skipped++;
     else updated++;
+
+    if (code !== null) {
+      const jsName = meta.codeFile || `${id}.js`;
+      onProgress(`blocks/${jsName} を確認中...`);
+      const jr = await ghPutFile(cfg, `data/blocks/${jsName}`, code, `Save block code: ${id}`);
+      if (jr.skipped) skipped++;
+      else updated++;
+    }
   }
 
   for (const id of projectIds) {
@@ -189,7 +208,7 @@ export async function pushToGitHub(cfg, { projects, customPresets }, onProgress 
   }
 
   const manifest = {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
     projects: projectIds,
     blocks: blockIds,

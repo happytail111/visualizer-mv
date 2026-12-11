@@ -3,8 +3,8 @@
   "name": "Acc Ink Dots",
   "mode": "acc",
   "color": "#B45348",
-  "source": "custom",
   "description": "時間経過で画面に蓄積していく2Dドット（巻き戻し完全対応）",
+  "codeFile": "custom-acc-trails.js",
   "paramDefs": [
     {
       "key": "stepBeats",
@@ -38,6 +38,5 @@
     "stepBeats": 0.25,
     "radius": 10,
     "alpha": 0.75
-  },
-  "code": "// acc モード: 蓄積キャンバスに描画（rng を使うと巻き戻し再現性が100%保たれます）\nconst step = Math.max(0.0625, params.stepBeats ?? 0.25);\nconst idx = Math.floor(localBeat / step);\nif (store.lastIdx === idx) return;\nstore.lastIdx = idx;\n\nconst x = rng() * width;\nconst y = rng() * height;\nconst hue = Math.floor(rng() * 360);\nconst r = params.radius ?? 10;\n\nctx.save();\nctx.fillStyle = `hsla(${hue}, 90%, 65%, ${params.alpha ?? 0.75})`;\nctx.beginPath();\nctx.arc(x, y, r, 0, Math.PI * 2);\nctx.fill();\nctx.restore();"
+  }
 }

@@ -2,8 +2,6 @@
 // src/project.js — Default Seed Project Data (Pure JSON, decoupled from blocks)
 // ============================================================================
 
-import { THIN_FILM_DEFAULTS } from "./blocks/thinFilmOrb.js";
-
 export function createDefaultProjectData() {
   return {
     id: "thin-film-156",
@@ -18,6 +16,7 @@ export function createDefaultProjectData() {
       {
         id: "tr-1",
         name: "01",
+        kind: "visual",
         mute: false,
         solo: false,
         blocks: [
@@ -39,7 +38,16 @@ export function createDefaultProjectData() {
               enterBeats: 0.9,
               clockwise: true,
               seed: 156.16,
-              ...THIN_FILM_DEFAULTS,
+              saturation: 4.0,
+              spectrumShift: 0.01,
+              spectrumSpread: 0.75,
+              colorStrength: 1.12,
+              centerWhite: 1.8,
+              rimStrength: 0.6,
+              sheen: 0.82,
+              transparency: 0.16,
+              grain: 0.0,
+              flowSpeed: 2.3,
             },
           },
         ],
