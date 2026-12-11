@@ -1,0 +1,11 @@
+{
+  "name": "visualizer-mv",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Code-driven audio-reactive visualizer MV studio with mobile preview export",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "render": "node scripts/render-mp4.mjs"
+  }
+}
