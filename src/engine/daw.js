@@ -41,10 +41,35 @@ export class ThreeBlockRegistry {
     }
   }
 
+  disposeClip(clipId) {
+    if (!this.stage.available) return;
+    const prefix = `${clipId}::`;
+    for (const [key, entry] of Array.from(this.entries.entries())) {
+      if (key.startsWith(prefix)) {
+        this.stage.scene.remove(entry.obj);
+        if (entry.obj.geometry && typeof entry.obj.geometry.dispose === "function") {
+          entry.obj.geometry.dispose();
+        }
+        if (entry.obj.material) {
+          const mats = Array.isArray(entry.obj.material) ? entry.obj.material : [entry.obj.material];
+          mats.forEach((m) => m && typeof m.dispose === "function" && m.dispose());
+        }
+        this.entries.delete(key);
+      }
+    }
+  }
+
   disposeAll() {
     if (!this.stage.available) return;
     for (const entry of this.entries.values()) {
       this.stage.scene.remove(entry.obj);
+      if (entry.obj.geometry && typeof entry.obj.geometry.dispose === "function") {
+        entry.obj.geometry.dispose();
+      }
+      if (entry.obj.material) {
+        const mats = Array.isArray(entry.obj.material) ? entry.obj.material : [entry.obj.material];
+        mats.forEach((m) => m && typeof m.dispose === "function" && m.dispose());
+      }
     }
     this.entries.clear();
   }
@@ -52,14 +77,20 @@ export class ThreeBlockRegistry {
 
 export class DawEngine {
   /**
-   * @param {Object} project { title, bpm, beats, aspect, background, seed, tracks }
+   * @param {Object} project { id, title, bpm, beats, aspect, background, seed, tracks }
    */
-  constructor(project) {
+  constructor(project, { onError } = {}) {
+    this.onError = typeof onError === "function" ? onError : null;
+    this.loadProject(project);
+  }
+
+  loadProject(project) {
+    this.id = project.id || "project-1";
     this.title = project.title || "UNTITLED";
     this.bpm = project.bpm || 120;
     this.totalBeats = project.beats || 32;
     this.aspect = project.aspect || "16:9";
-    this.background = project.background || "#FFFFFF";
+    this.background = project.background || "#000000";
     this.seed = project.seed || 20260412;
 
     this.tracks = (project.tracks || []).map((tr) => ({
@@ -82,6 +113,10 @@ export class DawEngine {
 
   setBpm(nextBpm) {
     this.bpm = Math.max(40, Math.min(240, Number(nextBpm) || 120));
+  }
+
+  setTotalBeats(nextBeats) {
+    this.totalBeats = Math.max(4, Math.min(512, Math.round(Number(nextBeats) || 32)));
   }
 
   beatToSec(beats) {
@@ -160,6 +195,14 @@ export class DawEngine {
     return { clips: {} };
   }
 
+  _safeInvoke(block, fn, payload) {
+    try {
+      fn(payload);
+    } catch (err) {
+      if (this.onError) this.onError(block, err);
+    }
+  }
+
   runAccumulationStep(accCtx, w, h, simState, t, dt, frame, rng) {
     const g = createDrawer(accCtx, w, h);
     const items = this.getActiveBlocks(frame, (m) => m === "acc" || m === "hybrid");
@@ -171,7 +214,7 @@ export class DawEngine {
 
       if (!simState.clips[block.id]) simState.clips[block.id] = {};
 
-      fn({
+      this._safeInvoke(block, fn, {
         ...item,
         dt,
         g,
@@ -206,10 +249,11 @@ export class DawEngine {
         mount: (localKey, factoryFn) => registry.mount(block.id, localKey, factoryFn),
       };
 
-      fn({
+      this._safeInvoke(block, fn, {
         ...item,
         dt: DT,
         three: threeApi,
+        THREE,
         store,
         simState,
         bpm: this.bpm,
@@ -231,7 +275,7 @@ export class DawEngine {
       if (typeof fn !== "function") continue;
 
       const store = (simState && simState.clips && simState.clips[block.id]) || {};
-      fn({
+      this._safeInvoke(block, fn, {
         ...item,
         dt: DT,
         g,
@@ -253,5 +297,36 @@ export class DawEngine {
       }
     }
     return null;
+  }
+
+  serialize() {
+    return {
+      id: this.id,
+      title: this.title,
+      bpm: this.bpm,
+      beats: this.totalBeats,
+      aspect: this.aspect,
+      background: this.background,
+      seed: this.seed,
+      updatedAt: new Date().toISOString(),
+      tracks: this.tracks.map((tr) => ({
+        id: tr.id,
+        name: tr.name,
+        mute: Boolean(tr.mute),
+        solo: Boolean(tr.solo),
+        blocks: tr.blocks.map((b) => ({
+          id: b.id,
+          name: b.name,
+          presetId: b.presetId || null,
+          startBeat: b.startBeat,
+          durationBeats: b.durationBeats,
+          mode: b.mode,
+          sticky: Boolean(b.sticky),
+          enabled: b.enabled !== false,
+          color: b.color || "#6A6382",
+          params: b.params ? JSON.parse(JSON.stringify(b.params)) : {},
+        })),
+      })),
+    };
   }
 }

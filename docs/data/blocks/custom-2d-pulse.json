@@ -1,0 +1,63 @@
+{
+  "id": "custom-2d-pulse",
+  "name": "2D Pulse Grid",
+  "mode": "2d",
+  "color": "#3F7D6A",
+  "source": "custom",
+  "description": "拍に合わせて収縮する2Dグリッド（編集・複製用テンプレート）",
+  "paramDefs": [
+    {
+      "key": "cols",
+      "label": "列数",
+      "type": "range",
+      "min": 2,
+      "max": 16,
+      "step": 1,
+      "digits": 0
+    },
+    {
+      "key": "rows",
+      "label": "行数",
+      "type": "range",
+      "min": 2,
+      "max": 10,
+      "step": 1,
+      "digits": 0
+    },
+    {
+      "key": "size",
+      "label": "サイズ",
+      "type": "range",
+      "min": 4,
+      "max": 80,
+      "step": 1,
+      "digits": 0
+    },
+    {
+      "key": "strokeWidth",
+      "label": "線の太さ",
+      "type": "range",
+      "min": 0.5,
+      "max": 6,
+      "step": 0.5,
+      "digits": 1
+    },
+    {
+      "key": "alpha",
+      "label": "不透明度",
+      "type": "range",
+      "min": 0.05,
+      "max": 1,
+      "step": 0.05,
+      "digits": 2
+    }
+  ],
+  "defaults": {
+    "cols": 8,
+    "rows": 5,
+    "size": 24,
+    "strokeWidth": 1.5,
+    "alpha": 0.85
+  },
+  "code": "// 利用可能: g, ctx, width, height, t, dt, beat, localBeat, u, frame, bpm, params, store, p5\nconst cols = Math.max(1, Math.round(params.cols ?? 8));\nconst rows = Math.max(1, Math.round(params.rows ?? 5));\nconst beatPulse = Math.pow(1 - (beat % 1), 3);\nconst sz = (params.size ?? 24) * (0.45 + 0.55 * beatPulse);\n\nctx.save();\nctx.strokeStyle = `rgba(255, 255, 255, ${params.alpha ?? 0.85})`;\nctx.lineWidth = params.strokeWidth ?? 1.5;\n\nfor (let y = 0; y < rows; y++) {\n  for (let x = 0; x < cols; x++) {\n    const cx = ((x + 0.5) / cols) * width;\n    const cy = ((y + 0.5) / rows) * height;\n    const phase = Math.sin(t * 2.5 + x * 0.6 + y * 0.4) * 0.5 + 0.5;\n    const r = sz * (0.5 + 0.5 * phase);\n    ctx.strokeRect(cx - r / 2, cy - r / 2, r, r);\n  }\n}\nctx.restore();"
+}

@@ -520,18 +520,65 @@ function generateSquareSpiralOrbSpecs({
   return specs;
 }
 
-export function thinFilmOrb({
-  pos = [0, 0, 0],
-  radius = 0.85,
-  spectrum = 0.56,
-  enterBeats = 2.8,
-  spins = 1.1,
-  seed = 1.73,
-} = {}) {
-  return ({ three, t, localBeat }) => {
-    const planeSize = radius * 2.38;
+export const THIN_FILM_OPTICAL_PARAM_DEFS = [
+  { key: "saturation", label: "彩度", type: "range", min: 0.0, max: 4.0, step: 0.05, digits: 2 },
+  { key: "spectrumShift", label: "色相シフト", type: "range", min: -1.0, max: 1.0, step: 0.01, digits: 2 },
+  { key: "spectrumSpread", label: "色の広がり", type: "range", min: 0.0, max: 5.0, step: 0.05, digits: 2 },
+  { key: "colorStrength", label: "発色の濃さ", type: "range", min: 0.0, max: 2.5, step: 0.02, digits: 2 },
+  { key: "centerWhite", label: "中央の白み", type: "range", min: 0.0, max: 2.5, step: 0.02, digits: 2 },
+  { key: "rimStrength", label: "縁の濃さ", type: "range", min: 0.0, max: 2.0, step: 0.02, digits: 2 },
+  { key: "sheen", label: "光の艶", type: "range", min: 0.0, max: 2.5, step: 0.02, digits: 2 },
+  { key: "transparency", label: "透明感", type: "range", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
+  { key: "grain", label: "粒子感", type: "range", min: 0.0, max: 0.15, step: 0.002, digits: 3 },
+  { key: "flowSpeed", label: "動きの速度", type: "range", min: 0.0, max: 3.0, step: 0.05, digits: 2 },
+];
+
+export const THIN_FILM_SEQ_PARAM_DEFS = [
+  {
+    key: "layout",
+    label: "配置",
+    type: "select",
+    options: [
+      { value: "squareSpiral", label: "正方形グリッド螺旋" },
+      { value: "spiral", label: "円形螺旋" },
+      { value: "scatter", label: "ランダム分散" },
+    ],
+  },
+  { key: "stepBeats", label: "出現間隔 (拍)", type: "range", min: 0.125, max: 2.0, step: 0.125, digits: 3 },
+  { key: "radius", label: "サイズ (半径)", type: "range", min: 0.08, max: 1.0, step: 0.01, digits: 2 },
+  { key: "spacing", label: "間隔", type: "range", min: 0.2, max: 2.0, step: 0.02, digits: 2 },
+  { key: "enterBeats", label: "出現アニメ (拍)", type: "range", min: 0.2, max: 4.0, step: 0.1, digits: 1 },
+  ...THIN_FILM_OPTICAL_PARAM_DEFS,
+];
+
+export const THIN_FILM_SINGLE_PARAM_DEFS = [
+  { key: "x", label: "X 位置", type: "range", min: -4.5, max: 4.5, step: 0.05, digits: 2 },
+  { key: "y", label: "Y 位置", type: "range", min: -2.5, max: 2.5, step: 0.05, digits: 2 },
+  { key: "radius", label: "サイズ (半径)", type: "range", min: 0.1, max: 2.2, step: 0.02, digits: 2 },
+  { key: "spectrum", label: "色相", type: "range", min: 0.0, max: 1.0, step: 0.01, digits: 2 },
+  { key: "enterBeats", label: "出現アニメ (拍)", type: "range", min: 0.2, max: 6.0, step: 0.1, digits: 1 },
+  { key: "spins", label: "回転数", type: "range", min: -3.0, max: 3.0, step: 0.1, digits: 1 },
+  ...THIN_FILM_OPTICAL_PARAM_DEFS,
+];
+
+function numParam(params, key, fallback) {
+  const v = params && params[key];
+  return v !== undefined && v !== null && !Number.isNaN(Number(v)) ? Number(v) : fallback;
+}
+
+export function thinFilmOrb(defaults = {}) {
+  const {
+    pos = [0, 0, 0],
+    radius: defRadius = 0.85,
+    spectrum: defSpectrum = 0.56,
+    enterBeats: defEnterBeats = 2.8,
+    spins: defSpins = 1.1,
+    seed: defSeed = 1.73,
+  } = defaults;
+
+  return ({ three, t, beat, startBeat, params = {} }) => {
     const mesh = three.mount("thinFilmDisc", (THREE) => {
-      const geo = new THREE.PlaneGeometry(planeSize, planeSize);
+      const geo = new THREE.PlaneGeometry(2.38, 2.38);
       const mat = new THREE.ShaderMaterial({
         vertexShader: DISC_VERTEX_SHADER,
         fragmentShader: DISC_FRAGMENT_SHADER,
@@ -540,10 +587,10 @@ export function thinFilmOrb({
         uniforms: {
           uTime: { value: 0 },
           uFlowTime: { value: 0 },
-          uSeed: { value: seed },
+          uSeed: { value: defSeed },
           uEnter: { value: 1 },
           uSpinAngle: { value: 0 },
-          uSpectrum: { value: spectrum },
+          uSpectrum: { value: defSpectrum },
           uSaturation: { value: THIN_FILM_PARAMS.saturation },
           uSpectrumShift: { value: THIN_FILM_PARAMS.spectrumShift },
           uSpectrumSpread: { value: THIN_FILM_PARAMS.spectrumSpread },
@@ -559,27 +606,40 @@ export function thinFilmOrb({
     });
     if (!mesh) return;
 
-    const enterU = constrain(localBeat / Math.max(0.25, enterBeats), 0, 1);
-    const s = Math.max(0.0001, easeOutExpo(constrain(enterU * 1.4, 0, 1)));
+    const px = numParam(params, "x", pos[0]);
+    const py = numParam(params, "y", pos[1]);
+    const pz = numParam(params, "z", pos[2]);
+    const radius = numParam(params, "radius", defRadius);
+    const spectrum = numParam(params, "spectrum", defSpectrum);
+    const enterBeats = numParam(params, "enterBeats", defEnterBeats);
+    const spins = numParam(params, "spins", defSpins);
+    const seed = numParam(params, "seed", defSeed);
+
+    const elapsedBeat = Math.max(0, beat - startBeat);
+    const enterU = constrain(elapsedBeat / Math.max(0.2, enterBeats), 0, 1);
+    const s = radius * Math.max(0.0001, easeOutExpo(constrain(enterU * 1.4, 0, 1)));
     const spinProgress = easeOutQuint(enterU);
 
-    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.position.set(px, py, pz);
     mesh.scale.set(s, s, 1);
 
     const u = mesh.material.uniforms;
+    const flowSpeed = numParam(params, "flowSpeed", THIN_FILM_PARAMS.flowSpeed);
     u.uTime.value = t;
-    u.uFlowTime.value = t * THIN_FILM_PARAMS.flowSpeed;
+    u.uFlowTime.value = t * flowSpeed;
+    u.uSeed.value = seed;
+    u.uSpectrum.value = spectrum;
     u.uEnter.value = enterU;
     u.uSpinAngle.value = (1.0 - spinProgress) * Math.PI * 2 * spins;
-    u.uSaturation.value = THIN_FILM_PARAMS.saturation;
-    u.uSpectrumShift.value = THIN_FILM_PARAMS.spectrumShift;
-    u.uSpectrumSpread.value = THIN_FILM_PARAMS.spectrumSpread;
-    u.uColorStrength.value = THIN_FILM_PARAMS.colorStrength;
-    u.uCenterWhite.value = THIN_FILM_PARAMS.centerWhite;
-    u.uRimStrength.value = THIN_FILM_PARAMS.rimStrength;
-    u.uSheen.value = THIN_FILM_PARAMS.sheen;
-    u.uTransparency.value = THIN_FILM_PARAMS.transparency;
-    u.uGrain.value = THIN_FILM_PARAMS.grain;
+    u.uSaturation.value = numParam(params, "saturation", THIN_FILM_PARAMS.saturation);
+    u.uSpectrumShift.value = numParam(params, "spectrumShift", THIN_FILM_PARAMS.spectrumShift);
+    u.uSpectrumSpread.value = numParam(params, "spectrumSpread", THIN_FILM_PARAMS.spectrumSpread);
+    u.uColorStrength.value = numParam(params, "colorStrength", THIN_FILM_PARAMS.colorStrength);
+    u.uCenterWhite.value = numParam(params, "centerWhite", THIN_FILM_PARAMS.centerWhite);
+    u.uRimStrength.value = numParam(params, "rimStrength", THIN_FILM_PARAMS.rimStrength);
+    u.uSheen.value = numParam(params, "sheen", THIN_FILM_PARAMS.sheen);
+    u.uTransparency.value = numParam(params, "transparency", THIN_FILM_PARAMS.transparency);
+    u.uGrain.value = numParam(params, "grain", THIN_FILM_PARAMS.grain);
   };
 }
 
@@ -616,7 +676,6 @@ function buildColorAssignment(maxCount, seed) {
   const colorsB = new Float32Array(maxCount * 3);
   const spreadMuls = new Float32Array(maxCount);
 
-  // Fisher-Yates shuffled bags so every 24 consecutive orbs visit all 24 distinct palettes
   let bag = [];
   const nextPaletteIdx = () => {
     if (bag.length === 0) {
@@ -655,59 +714,84 @@ function buildColorAssignment(maxCount, seed) {
 
 /**
  * Spawns one thin-film optical orb every `stepBeats` (default 0.25 = 1/16 note).
- * Supports `layout: "squareSpiral"` (square-grid spiral from center), `"spiral"`, and `"scatter"`.
- * Uses a single GPU-instanced draw call for 60fps on mobile.
+ * Fully reactive to per-block `params` (layout, radius, spacing, stepBeats, optical shaders).
  */
-export function thinFilmSequence({
-  layout = "squareSpiral",
-  stepBeats = 0.25,
-  radius = 0.52,
-  spacing = 1.18,
-  startAngle = 0,
-  clockwise = true,
-  centerOffsetX = 0.5,
-  centerOffsetY = 0.5,
-  minRadius = 0.14,
-  maxRadius = 0.24,
-  enterBeats = 0.9,
-  boundsX = 4.35,
-  boundsY = 2.28,
-  maxCount = 256,
-  seed = 156.16,
-} = {}) {
-  const specs =
-    layout === "squareSpiral"
-      ? generateSquareSpiralOrbSpecs({
-          maxCount,
-          radius,
-          spacing,
-          clockwise,
-          centerOffsetX,
-          centerOffsetY,
-          seed,
-        })
-      : layout === "spiral"
-      ? generateSpiralOrbSpecs({
-          maxCount,
-          radius,
-          spacing,
-          startAngle,
-          clockwise,
-          seed,
-        })
-      : generateOrbSpecs({
-          maxCount,
-          minRadius,
-          maxRadius,
-          boundsX,
-          boundsY,
-          seed,
-        });
+export function thinFilmSequence(defaults = {}) {
+  const {
+    layout: defLayout = "squareSpiral",
+    stepBeats: defStepBeats = 0.25,
+    radius: defRadius = 0.52,
+    spacing: defSpacing = 1.18,
+    startAngle: defStartAngle = 0,
+    clockwise: defClockwise = true,
+    centerOffsetX: defCenterOffsetX = 0.5,
+    centerOffsetY: defCenterOffsetY = 0.5,
+    boundsX: defBoundsX = 4.35,
+    boundsY: defBoundsY = 2.28,
+    enterBeats: defEnterBeats = 0.9,
+    maxCount = 256,
+    seed: defSeed = 156.16,
+  } = defaults;
 
-  const { colorsA, colorsB, spreadMuls } = buildColorAssignment(maxCount, seed);
-  const dummyPos = new Float32Array(3);
+  let cachedSpecKey = "";
+  let specs = [];
+  let cachedColorSeed = null;
+  let colorData = null;
 
-  return ({ three, t, beat, startBeat, durationBeats }) => {
+  const ensureLayout = (layout, radius, spacing, clockwise, seed) => {
+    const key = `${layout}|${radius}|${spacing}|${clockwise}|${seed}`;
+    if (key === cachedSpecKey) return false;
+    cachedSpecKey = key;
+    specs =
+      layout === "squareSpiral"
+        ? generateSquareSpiralOrbSpecs({
+            maxCount,
+            radius,
+            spacing,
+            clockwise,
+            centerOffsetX: defCenterOffsetX,
+            centerOffsetY: defCenterOffsetY,
+            seed,
+          })
+        : layout === "spiral"
+        ? generateSpiralOrbSpecs({
+            maxCount,
+            radius,
+            spacing,
+            startAngle: defStartAngle,
+            clockwise,
+            seed,
+          })
+        : generateOrbSpecs({
+            maxCount,
+            minRadius: radius * 0.65,
+            maxRadius: radius * 1.15,
+            boundsX: defBoundsX,
+            boundsY: defBoundsY,
+            seed,
+          });
+    return true;
+  };
+
+  const ensureColors = (seed) => {
+    if (cachedColorSeed === seed && colorData) return false;
+    cachedColorSeed = seed;
+    colorData = buildColorAssignment(maxCount, seed);
+    return true;
+  };
+
+  return ({ three, t, beat, startBeat, durationBeats, params = {} }) => {
+    const layout = (params && params.layout) || defLayout;
+    const stepBeats = Math.max(0.0625, numParam(params, "stepBeats", defStepBeats));
+    const radius = Math.max(0.04, numParam(params, "radius", defRadius));
+    const spacing = Math.max(0.1, numParam(params, "spacing", defSpacing));
+    const enterBeats = Math.max(0.15, numParam(params, "enterBeats", defEnterBeats));
+    const clockwise = params && params.clockwise !== undefined ? Boolean(params.clockwise) : defClockwise;
+    const seed = numParam(params, "seed", defSeed);
+
+    const layoutChanged = ensureLayout(layout, radius, spacing, clockwise, seed);
+    const colorsChanged = ensureColors(seed);
+
     const mesh = three.mount("thinFilmSequenceInstanced", (THREE) => {
       const geo = new THREE.PlaneGeometry(2.38, 2.38);
 
@@ -732,9 +816,9 @@ export function thinFilmSequence({
       geo.setAttribute("aSpectrum", new THREE.InstancedBufferAttribute(spectrums, 1));
       geo.setAttribute("aEnter", enterAttr);
       geo.setAttribute("aSpinAngle", spinAttr);
-      geo.setAttribute("aColorA", new THREE.InstancedBufferAttribute(colorsA, 3));
-      geo.setAttribute("aColorB", new THREE.InstancedBufferAttribute(colorsB, 3));
-      geo.setAttribute("aSpreadMul", new THREE.InstancedBufferAttribute(spreadMuls, 1));
+      geo.setAttribute("aColorA", new THREE.InstancedBufferAttribute(colorData.colorsA, 3));
+      geo.setAttribute("aColorB", new THREE.InstancedBufferAttribute(colorData.colorsB, 3));
+      geo.setAttribute("aSpreadMul", new THREE.InstancedBufferAttribute(colorData.spreadMuls, 1));
 
       const mat = new THREE.ShaderMaterial({
         vertexShader: INSTANCED_DISC_VERTEX_SHADER,
@@ -766,6 +850,29 @@ export function thinFilmSequence({
     });
     if (!mesh) return;
 
+    if (layoutChanged) {
+      const seedAttr = mesh.geometry.getAttribute("aSeed");
+      const specAttr = mesh.geometry.getAttribute("aSpectrum");
+      for (let i = 0; i < maxCount; i++) {
+        seedAttr.array[i] = specs[i].seed;
+        specAttr.array[i] = specs[i].spectrum;
+      }
+      seedAttr.needsUpdate = true;
+      specAttr.needsUpdate = true;
+    }
+
+    if (colorsChanged) {
+      const colAAttr = mesh.geometry.getAttribute("aColorA");
+      const colBAttr = mesh.geometry.getAttribute("aColorB");
+      const spAttr = mesh.geometry.getAttribute("aSpreadMul");
+      colAAttr.array.set(colorData.colorsA);
+      colBAttr.array.set(colorData.colorsB);
+      spAttr.array.set(colorData.spreadMuls);
+      colAAttr.needsUpdate = true;
+      colBAttr.needsUpdate = true;
+      spAttr.needsUpdate = true;
+    }
+
     const elapsedBeat = beat - startBeat;
     const totalScheduled = Math.min(maxCount, Math.max(0, Math.floor(durationBeats / stepBeats + 1e-6)));
 
@@ -792,17 +899,14 @@ export function thinFilmSequence({
       }
 
       const sp = specs[i];
-      const enterU = constrain(orbBeat / Math.max(0.15, enterBeats), 0, 1);
+      const enterU = constrain(orbBeat / enterBeats, 0, 1);
       const s = sp.radius * Math.max(0.0001, easeOutExpo(constrain(enterU * 1.4, 0, 1)));
       const spinProgress = easeOutQuint(enterU);
 
       enterArr[i] = enterU;
       spinArr[i] = (1.0 - spinProgress) * Math.PI * 2 * sp.spins;
 
-      dummyPos[0] = sp.x;
-      dummyPos[1] = sp.y;
-      dummyPos[2] = sp.z;
-      posVec.set(dummyPos[0], dummyPos[1], dummyPos[2]);
+      posVec.set(sp.x, sp.y, sp.z);
       scaleVec.set(s, s, 1);
       mat4.compose(posVec, quat, scaleVec);
       mesh.setMatrixAt(i, mat4);
@@ -815,17 +919,19 @@ export function thinFilmSequence({
     spinAttr.needsUpdate = true;
 
     const u = mesh.material.uniforms;
+    const flowSpeed = numParam(params, "flowSpeed", THIN_FILM_PARAMS.flowSpeed);
     u.uTime.value = t;
-    u.uFlowTime.value = t * THIN_FILM_PARAMS.flowSpeed;
-    u.uSaturation.value = THIN_FILM_PARAMS.saturation;
-    u.uSpectrumShift.value = THIN_FILM_PARAMS.spectrumShift;
-    u.uSpectrumSpread.value = THIN_FILM_PARAMS.spectrumSpread;
-    u.uColorStrength.value = THIN_FILM_PARAMS.colorStrength;
-    u.uCenterWhite.value = THIN_FILM_PARAMS.centerWhite;
-    u.uRimStrength.value = THIN_FILM_PARAMS.rimStrength;
-    u.uSheen.value = THIN_FILM_PARAMS.sheen;
-    u.uTransparency.value = THIN_FILM_PARAMS.transparency;
-    u.uGrain.value = THIN_FILM_PARAMS.grain;
+    u.uFlowTime.value = t * flowSpeed;
+    u.uSaturation.value = numParam(params, "saturation", THIN_FILM_PARAMS.saturation);
+    u.uSpectrumShift.value = numParam(params, "spectrumShift", THIN_FILM_PARAMS.spectrumShift);
+    u.uSpectrumSpread.value = numParam(params, "spectrumSpread", THIN_FILM_PARAMS.spectrumSpread);
+    u.uColorStrength.value = numParam(params, "colorStrength", THIN_FILM_PARAMS.colorStrength);
+    u.uCenterWhite.value = numParam(params, "centerWhite", THIN_FILM_PARAMS.centerWhite);
+    u.uRimStrength.value = numParam(params, "rimStrength", THIN_FILM_PARAMS.rimStrength);
+    u.uSheen.value = numParam(params, "sheen", THIN_FILM_PARAMS.sheen);
+    u.uTransparency.value = numParam(params, "transparency", THIN_FILM_PARAMS.transparency);
+    u.uGrain.value = numParam(params, "grain", THIN_FILM_PARAMS.grain);
   };
 }
+
 

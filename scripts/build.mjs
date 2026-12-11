@@ -31,8 +31,15 @@ async function build() {
   fs.copyFileSync(path.join(rootDir, "src/index.html"), path.join(docsDir, "index.html"));
   fs.writeFileSync(path.join(docsDir, ".nojekyll"), "", "utf8");
 
+  const dataSrc = path.join(rootDir, "data");
+  const dataDst = path.join(docsDir, "data");
+  if (fs.existsSync(dataSrc)) {
+    fs.rmSync(dataDst, { recursive: true, force: true });
+    fs.cpSync(dataSrc, dataDst, { recursive: true });
+  }
+
   const jsKb = (fs.statSync(outJs).size / 1024).toFixed(1);
-  console.log(`Built GitHub Pages bundle: docs/app.js (${jsKb} KB) + docs/index.html`);
+  console.log(`Built GitHub Pages bundle: docs/app.js (${jsKb} KB) + docs/index.html + docs/data/`);
 }
 
 build().catch((err) => {
