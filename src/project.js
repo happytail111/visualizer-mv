@@ -1,12 +1,12 @@
 // ============================================================================
-// src/project.js — Active MV Project File (4 Optical Specimen Studies)
+// src/project.js — Active MV Project File (Proposal B: Thin Film 2D vs 3D)
 // ============================================================================
 
-import { opticalSpecimen } from "./blocks/opticalStudies.js";
+import { thinFilmOrb } from "./blocks/thinFilmOrb.js";
 
 export function createProject() {
   return {
-    title: "OPTICAL SPECIMENS",
+    title: "THIN FILM STUDY",
     bpm: 120,
     beats: 32,
     aspect: "16:9",
@@ -18,21 +18,22 @@ export function createProject() {
         name: "01",
         blocks: [
           {
-            id: "spec-01",
-            name: "S01",
+            id: "tf-01",
+            name: "B01",
             startBeat: 0.5,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#3F4654",
-            fn: opticalSpecimen({
+            color: "#6A6382",
+            fn: thinFilmOrb({
               pos: [-0.1, 0.04, 0.4],
-              size: 2.35,
+              radius: 0.94,
               spectrum: 0.56,
               enterBeats: 3.0,
-              spins: 0.85,
-              squish: 0.65,
+              spins: 1.15,
+              squish: 0.72,
               seed: 1.73,
+              spinAxis: [0.28, 1.0, 0.18],
             }),
           },
         ],
@@ -42,39 +43,41 @@ export function createProject() {
         name: "02",
         blocks: [
           {
-            id: "spec-02",
-            name: "S02",
+            id: "tf-02",
+            name: "B02",
             startBeat: 5,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#4E6E68",
-            fn: opticalSpecimen({
-              pos: [-2.45, -0.42, -0.1],
-              size: 1.72,
+            color: "#527C72",
+            fn: thinFilmOrb({
+              pos: [-2.42, -0.42, -0.1],
+              radius: 0.69,
               spectrum: 0.24,
               enterBeats: 2.6,
-              spins: -0.75,
-              squish: 0.72,
+              spins: -1.0,
+              squish: 0.78,
               seed: 4.19,
+              spinAxis: [-0.4, 0.9, 0.25],
             }),
           },
           {
-            id: "spec-05",
-            name: "S05",
+            id: "tf-05",
+            name: "B05",
             startBeat: 20,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#7C5A6D",
-            fn: opticalSpecimen({
-              pos: [-1.85, 1.22, 0.1],
-              size: 1.28,
+            color: "#85627A",
+            fn: thinFilmOrb({
+              pos: [-1.82, 1.2, 0.1],
+              radius: 0.52,
               spectrum: 0.82,
               enterBeats: 2.4,
-              spins: 0.9,
-              squish: 0.75,
+              spins: 1.25,
+              squish: 0.82,
               seed: 11.4,
+              spinAxis: [0.55, -0.8, 0.2],
             }),
           },
         ],
@@ -84,21 +87,22 @@ export function createProject() {
         name: "03",
         blocks: [
           {
-            id: "spec-03",
-            name: "S03",
+            id: "tf-03",
+            name: "B03",
             startBeat: 10,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#615A7C",
-            fn: opticalSpecimen({
-              pos: [2.25, 0.68, 0.0],
-              size: 1.92,
+            color: "#69618C",
+            fn: thinFilmOrb({
+              pos: [2.22, 0.68, 0.0],
+              radius: 0.77,
               spectrum: 0.71,
               enterBeats: 2.8,
-              spins: 0.8,
-              squish: 0.68,
+              spins: 1.1,
+              squish: 0.74,
               seed: 7.82,
+              spinAxis: [0.22, -1.0, 0.3],
             }),
           },
         ],
@@ -108,21 +112,22 @@ export function createProject() {
         name: "04",
         blocks: [
           {
-            id: "spec-04",
-            name: "S04",
+            id: "tf-04",
+            name: "B04",
             startBeat: 15,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#6C5258",
-            fn: opticalSpecimen({
-              pos: [1.58, -1.12, 0.2],
-              size: 1.48,
+            color: "#527488",
+            fn: thinFilmOrb({
+              pos: [1.56, -1.1, 0.2],
+              radius: 0.60,
               spectrum: 0.09,
               enterBeats: 2.5,
-              spins: -0.88,
-              squish: 0.78,
+              spins: -1.15,
+              squish: 0.8,
               seed: 9.25,
+              spinAxis: [-0.35, 0.85, -0.35],
             }),
           },
         ],
