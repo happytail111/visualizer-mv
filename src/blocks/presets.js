@@ -268,7 +268,17 @@ export function hydrateProject(projectData, presetMap) {
     ...projectData,
     tracks: (projectData.tracks || []).map((tr) => ({
       ...tr,
+      kind: tr.kind || "visual",
       blocks: (tr.blocks || []).map((blk) => {
+        if (blk.mode === "audio") {
+          return {
+            ...blk,
+            mode: "audio",
+            trimStartSec: Number(blk.trimStartSec || 0),
+            params: { gain: 1.0, ...(blk.params || {}) },
+            fn: null,
+          };
+        }
         const preset = presetMap[blk.presetId] || null;
         const mergedParams = {
           ...(preset && preset.defaults ? JSON.parse(JSON.stringify(preset.defaults)) : {}),

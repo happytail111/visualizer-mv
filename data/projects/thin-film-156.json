@@ -49,6 +49,7 @@
     {
       "id": "tr-2",
       "name": "02",
+      "kind": "visual",
       "mute": false,
       "solo": false,
       "blocks": []
@@ -56,6 +57,7 @@
     {
       "id": "tr-3",
       "name": "03",
+      "kind": "visual",
       "mute": false,
       "solo": false,
       "blocks": []
@@ -63,6 +65,15 @@
     {
       "id": "tr-4",
       "name": "04",
+      "kind": "visual",
+      "mute": false,
+      "solo": false,
+      "blocks": []
+    },
+    {
+      "id": "tr-a1",
+      "name": "A1",
+      "kind": "audio",
       "mute": false,
       "solo": false,
       "blocks": []

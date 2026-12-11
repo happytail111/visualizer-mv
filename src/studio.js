@@ -1,30 +1,20 @@
 // ============================================================================
-// src/studio.js — Decoupled DAW MV Video Editor Runtime
-// Features:
-//   1. Project Persistence (IndexedDB / localStorage auto-save + JSON Export/Import)
-//   2. Full DAW Timeline Editing (tracks, clips, timing, per-block parameters)
-//   3. Decoupled Block Preset Library + Real-Time Live JS/GLSL Code Editor
-//   4. GitHub Direct Sync (data/projects/*.json & data/blocks/*.json)
-//   5. Mobile-safe Sticky Preview & Fullscreen Mode
+// src/studio.js — Full-Viewport DAW MV Video Editor
+// - PC Layout: Top-left preview, Right sidebar (Inspector/Blocks/Files), Bottom tracks
+// - Drag & drop move (horizontal + vertical tracks) & left/right edge resize
+// - Drag presets & WAV files directly from sidebar or OS Finder/Explorer onto tracks
+// - Playhead-synced Web Audio WAV tracks with real waveform rendering
+// - Real-time local saving (IndexedDB + PC File System Access API folder sync)
 // ============================================================================
 
 import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
 import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
+import { AudioEngine, drawClipWaveform } from "./engine/audioEngine.js";
 import { createBlankProjectData } from "./project.js";
-import {
-  compilePresetCode,
-  hydrateProject,
-  resolvePresetRunner,
-  slugifyId,
-} from "./blocks/presets.js";
+import { hydrateProject, resolvePresetRunner, slugifyId } from "./blocks/presets.js";
 import { StudioStore } from "./storage/store.js";
-import {
-  loadGitHubConfig,
-  saveGitHubConfig,
-  pullFromGitHub,
-  pushToGitHub,
-} from "./storage/githubSync.js";
+import { isLocalFsSupported } from "./storage/localFs.js";
 
 function downloadJson(filename, obj) {
   const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], {
@@ -49,6 +39,7 @@ async function initDawStudio() {
   const ctx2d = canvas2d.getContext("2d");
 
   const playBtn = document.getElementById("play-btn");
+  const rewindBtn = document.getElementById("rewind-btn");
   const bpmMinus = document.getElementById("bpm-minus");
   const bpmInput = document.getElementById("bpm-input");
   const bpmPlus = document.getElementById("bpm-plus");
@@ -63,7 +54,10 @@ async function initDawStudio() {
   const fsTimeLabel = document.getElementById("fs-time-label");
   const fsExitBtn = document.getElementById("fs-exit-btn");
 
-  const addTrackBtn = document.getElementById("add-track-btn");
+  const paneTimeline = document.getElementById("pane-timeline");
+  const addVTrackBtn = document.getElementById("add-vtrack-btn");
+  const addATrackBtn = document.getElementById("add-atrack-btn");
+  const snapSelect = document.getElementById("snap-select");
   const dawRuler = document.getElementById("daw-ruler");
   const dawTracksEl = document.getElementById("daw-tracks");
   const dawPlayhead = document.getElementById("daw-playhead");
@@ -73,8 +67,7 @@ async function initDawStudio() {
   const tabPanels = {
     inspect: document.getElementById("tab-inspect"),
     blocks: document.getElementById("tab-blocks"),
-    project: document.getElementById("tab-project"),
-    sync: document.getElementById("tab-sync"),
+    files: document.getElementById("tab-files"),
   };
 
   // Inspect Tab
@@ -83,44 +76,28 @@ async function initDawStudio() {
   const inspBody = document.getElementById("insp-body");
   const inspNameInput = document.getElementById("insp-name-input");
   const inspModeBadge = document.getElementById("insp-mode-badge");
-  const inspTrackSelect = document.getElementById("insp-track-select");
   const inspJump = document.getElementById("insp-jump");
   const inspSticky = document.getElementById("insp-sticky");
   const inspToggle = document.getElementById("insp-toggle");
-  const inspStartM1 = document.getElementById("insp-start-m1");
-  const inspStartMQ = document.getElementById("insp-start-mq");
-  const inspStartVal = document.getElementById("insp-start-val");
-  const inspStartPQ = document.getElementById("insp-start-pq");
-  const inspStartP1 = document.getElementById("insp-start-p1");
-  const inspDurM1 = document.getElementById("insp-dur-m1");
-  const inspDurMQ = document.getElementById("insp-dur-mq");
-  const inspDurVal = document.getElementById("insp-dur-val");
-  const inspDurPQ = document.getElementById("insp-dur-pq");
-  const inspDurP1 = document.getElementById("insp-dur-p1");
-  const inspEditCode = document.getElementById("insp-edit-code");
   const inspDup = document.getElementById("insp-dup");
   const inspDel = document.getElementById("insp-del");
+  const inspTimingMeta = document.getElementById("insp-timing-meta");
   const paramSavePresetBtn = document.getElementById("param-save-preset");
   const paramResetBtn = document.getElementById("param-reset");
   const paramCopyBtn = document.getElementById("param-copy");
   const paramSlidersEl = document.getElementById("param-sliders");
 
-  // Blocks Tab
-  const targetTrackBadge = document.getElementById("target-track-badge");
-  const presetNewBtn = document.getElementById("preset-new-btn");
+  // Blocks & WAV Tab
+  const blockImportInput = document.getElementById("block-import-input");
   const presetListEl = document.getElementById("preset-list");
-  const codeEditorCard = document.getElementById("code-editor-card");
-  const ceName = document.getElementById("ce-name");
-  const ceMode = document.getElementById("ce-mode");
-  const ceColor = document.getElementById("ce-color");
-  const ceIdLabel = document.getElementById("ce-id-label");
-  const ceCode = document.getElementById("ce-code");
-  const ceParamDefs = document.getElementById("ce-paramdefs");
-  const ceStatus = document.getElementById("ce-status");
-  const codeApplyBtn = document.getElementById("code-apply-btn");
-  const codeExportBtn = document.getElementById("code-export-btn");
+  const wavImportInput = document.getElementById("wav-import-input");
+  const audioListEl = document.getElementById("audio-list");
 
-  // Project Tab
+  // Files & Local Folder Tab
+  const localFsBadge = document.getElementById("local-fs-badge");
+  const localFsConnect = document.getElementById("local-fs-connect");
+  const localFsDisconnect = document.getElementById("local-fs-disconnect");
+  const localFsStatus = document.getElementById("local-fs-status");
   const projNewBtn = document.getElementById("proj-new-btn");
   const projDupBtn = document.getElementById("proj-dup-btn");
   const projDelBtn = document.getElementById("proj-del-btn");
@@ -132,18 +109,19 @@ async function initDawStudio() {
   const projImportInput = document.getElementById("proj-import-input");
   const projIoStatus = document.getElementById("proj-io-status");
 
-  // Sync Tab
-  const ghOwner = document.getElementById("gh-owner");
-  const ghRepo = document.getElementById("gh-repo");
-  const ghBranch = document.getElementById("gh-branch");
-  const ghToken = document.getElementById("gh-token");
-  const ghPushBtn = document.getElementById("gh-push-btn");
-  const ghPullBtn = document.getElementById("gh-pull-btn");
-  const ghStatusEl = document.getElementById("gh-status");
-
-  // --- Initialize Storage & Active Project ---
+  // --- Initialize Storage, Audio Engine & Active Project ---
   const store = new StudioStore();
   await store.init();
+
+  const audioEngine = new AudioEngine();
+  const savedAudioRows = await store.loadAllAudioBlobs();
+  for (const row of savedAudioRows) {
+    if (row && row.data) {
+      try {
+        await audioEngine.decodeAndStore(row.id, row.data, row.name);
+      } catch {}
+    }
+  }
 
   let frameErrors = [];
   const initialHydrated = hydrateProject(store.getActiveProject(), store.presets);
@@ -159,9 +137,8 @@ async function initDawStudio() {
     fsHudTimer: null,
     activeTab: "inspect",
     selectedBlockId: null,
-    targetTrackId: daw.tracks[0] ? daw.tracks[0].id : null,
-    editingPresetId: null,
     isScrubbing: false,
+    drag: null,
     cssW: 360,
     cssH: 202,
     dpr: 1,
@@ -170,7 +147,6 @@ async function initDawStudio() {
     saveTimer: null,
   };
 
-  // Auto-select first block if available so parameters are immediately accessible
   for (const tr of daw.tracks) {
     if (tr.blocks.length > 0) {
       ui.selectedBlockId = tr.blocks[0].id;
@@ -194,15 +170,34 @@ async function initDawStudio() {
 
   stageBox.style.backgroundColor = daw.background;
 
-  // --- Auto-save ---
+  // --- Helpers ---
+  function getSnapStep() {
+    const val = Number(snapSelect.value);
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  }
+
+  function snapBeat(rawBeat) {
+    const step = getSnapStep();
+    if (step <= 0) return +(rawBeat).toFixed(3);
+    return +(Math.round(rawBeat / step) * step).toFixed(4);
+  }
+
+  function formatSavedLabel() {
+    if (store.localFs.connected) {
+      return `LOCAL:${store.localFs.folderName}`;
+    }
+    return "SAVED";
+  }
+
   function scheduleSave() {
     saveStatusEl.textContent = "SAVING...";
     store.putProject(daw.serialize());
+    renderProjectPanel();
     if (ui.saveTimer) clearTimeout(ui.saveTimer);
     ui.saveTimer = setTimeout(async () => {
       await store.persist();
-      saveStatusEl.textContent = "SAVED";
-    }, 220);
+      saveStatusEl.textContent = formatSavedLabel();
+    }, 150);
   }
 
   async function saveNow() {
@@ -212,7 +207,7 @@ async function initDawStudio() {
     }
     store.putProject(daw.serialize());
     await store.persist();
-    saveStatusEl.textContent = "SAVED";
+    saveStatusEl.textContent = formatSavedLabel();
   }
 
   function showRuntimeErrors(list) {
@@ -225,16 +220,20 @@ async function initDawStudio() {
     runtimeErrorEl.textContent = list.slice(0, 3).join(" / ");
   }
 
+  function resyncAudioIfPlaying() {
+    if (ui.isPlaying) {
+      audioEngine.startFrom(daw, timeline.currentFrame * DT);
+    }
+  }
+
   // --- Core Render ---
   function renderAtFrame(rawFrame) {
     frameErrors = [];
     const targetFrame = Math.max(0, Math.min(timeline.totalFrames, Math.floor(rawFrame)));
     const { frame, t, state } = timeline.seekToFrame(targetFrame);
 
-    // 1) Three.js 3D active blocks
     daw.run3DFrame(stage3d, threeRegistry, state, frame);
 
-    // 2) Composite Persistent 2D Accumulation + Live 2D/FX blocks
     ctx2d.setTransform(1, 0, 0, 1, 0, 0);
     ctx2d.clearRect(0, 0, canvas2d.width, canvas2d.height);
     ctx2d.drawImage(timeline.accCanvas, 0, 0);
@@ -242,7 +241,6 @@ async function initDawStudio() {
     ctx2d.setTransform(ui.dpr, 0, 0, ui.dpr, 0, 0);
     daw.run2DFrame(ctx2d, ui.cssW, ui.cssH, state, frame);
 
-    // 3) Sync Playhead & Time Readout
     const pct = daw.duration > 0 ? (t / daw.duration) * 100 : 0;
     dawPlayhead.style.left = `${Math.max(0, Math.min(100, pct))}%`;
 
@@ -264,12 +262,13 @@ async function initDawStudio() {
       const start = Number(el.dataset.start);
       const end = Number(el.dataset.end);
       const active = t >= start && t < end;
-      el.style.outline =
-        el.dataset.blockId === ui.selectedBlockId
-          ? "2px solid #111114"
-          : active
-          ? "1px solid rgba(17,17,20,0.5)"
-          : "none";
+      const selected = el.dataset.blockId === ui.selectedBlockId;
+      el.classList.toggle("is-selected", selected);
+      el.style.outline = selected
+        ? "2px solid #111114"
+        : active
+        ? "1px solid rgba(17,17,20,0.45)"
+        : "none";
     });
   }
 
@@ -279,31 +278,10 @@ async function initDawStudio() {
     renderAtFrame(f);
   }
 
-  function rehydrateBlocksForPreset(presetId) {
-    const preset = store.presets[presetId];
-    if (!preset) return;
-    for (const tr of daw.tracks) {
-      for (const blk of tr.blocks) {
-        if (blk.presetId === presetId) {
-          threeRegistry.disposeClip(blk.id);
-          blk.mode = preset.mode || blk.mode;
-          blk.color = preset.color || blk.color;
-          const merged = {
-            ...(preset.defaults ? JSON.parse(JSON.stringify(preset.defaults)) : {}),
-            ...(blk.params || {}),
-          };
-          blk.params = merged;
-          const resolved = resolvePresetRunner(preset);
-          blk.fn = resolved.ok ? resolved.fn : () => {};
-        }
-      }
-    }
-    renderDawTracks();
-    renderInspector();
-    invalidateAndRerender();
-  }
-
   function loadProjectIntoEngine(projectData) {
+    audioEngine.stopAll();
+    ui.isPlaying = false;
+    updatePlayButton();
     threeRegistry.disposeAll();
     const { project: hydrated, errors } = hydrateProject(projectData, store.presets);
     daw.loadProject(hydrated);
@@ -311,7 +289,6 @@ async function initDawStudio() {
     bpmInput.value = String(daw.bpm);
     timeline.setDuration(daw.duration);
     ui.floatFrame = 0;
-    ui.targetTrackId = daw.tracks[0] ? daw.tracks[0].id : null;
     ui.selectedBlockId = null;
     for (const tr of daw.tracks) {
       if (tr.blocks.length > 0) {
@@ -323,6 +300,7 @@ async function initDawStudio() {
     renderDawTracks();
     renderInspector();
     renderPresetList();
+    renderAudioList();
     renderProjectPanel();
     renderAtFrame(0);
     if (errors.length > 0) {
@@ -336,7 +314,7 @@ async function initDawStudio() {
     tabBtns.forEach((btn) => {
       const active = btn.dataset.tab === tabName;
       btn.className = active
-        ? "tab-btn py-1.5 rounded text-[11px] font-mono font-semibold bg-white text-[#111114] shadow-xs"
+        ? "tab-btn py-1.5 rounded text-[11px] font-mono font-semibold bg-white text-[#111114] border border-[#E4E4E0]"
         : "tab-btn py-1.5 rounded text-[11px] font-mono font-medium text-[#6B6B68]";
     });
     Object.entries(tabPanels).forEach(([k, el]) => {
@@ -349,7 +327,6 @@ async function initDawStudio() {
   tabBtns.forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
-
   inspGoBlocks.addEventListener("click", () => switchTab("blocks"));
 
   // --- BPM ---
@@ -362,6 +339,7 @@ async function initDawStudio() {
     ui.floatFrame = Math.min(timeline.totalFrames, Math.round(daw.beatToSec(prevBeat) * FPS));
     renderDawTracks();
     renderAtFrame(ui.floatFrame);
+    resyncAudioIfPlaying();
     scheduleSave();
   }
 
@@ -370,11 +348,17 @@ async function initDawStudio() {
   bpmMinus.addEventListener("click", () => applyBpm(daw.bpm - 2));
   bpmPlus.addEventListener("click", () => applyBpm(daw.bpm + 2));
 
-  // --- DAW Ruler & Tracks ---
+  rewindBtn.addEventListener("click", () => {
+    ui.floatFrame = 0;
+    renderAtFrame(0);
+    resyncAudioIfPlaying();
+  });
+
+  // --- DAW Ruler ---
   function renderDawRuler() {
     dawRuler.innerHTML = "";
     const bars = Math.max(1, Math.round(daw.totalBeats / 4));
-    const step = bars > 16 ? 2 : 1;
+    const step = bars > 24 ? 4 : bars > 12 ? 2 : 1;
     for (let i = 0; i <= bars; i++) {
       const tick = document.createElement("div");
       tick.className =
@@ -385,38 +369,297 @@ async function initDawStudio() {
     }
   }
 
-  function updateTargetTrackBadge() {
-    const tr = daw.tracks.find((t) => t.id === ui.targetTrackId) || daw.tracks[0];
-    if (tr) {
-      ui.targetTrackId = tr.id;
-      targetTrackBadge.textContent = `追加先: TR ${tr.name}`;
+  // --- Place Presets & WAVs onto Tracks ---
+  function ensureTrackOfKind(kind) {
+    let tr = daw.tracks.find((t) => (t.kind || "visual") === kind);
+    if (!tr) {
+      const count = daw.tracks.filter((t) => (t.kind || "visual") === kind).length + 1;
+      tr = {
+        id: `tr-${kind[0]}-${Date.now().toString(36)}`,
+        name: kind === "audio" ? `A${count}` : String(count).padStart(2, "0"),
+        kind,
+        mute: false,
+        solo: false,
+        blocks: [],
+      };
+      daw.tracks.push(tr);
+    }
+    return tr;
+  }
+
+  function placePresetOnTrack(presetId, trackId = null, dropBeat = null) {
+    const preset = store.presets[presetId];
+    if (!preset) return;
+    let track = trackId ? daw.tracks.find((t) => t.id === trackId && (t.kind || "visual") === "visual") : null;
+    if (!track) track = ensureTrackOfKind("visual");
+
+    const rawStart =
+      dropBeat !== null && dropBeat !== undefined
+        ? dropBeat
+        : daw.secToBeat(timeline.currentFrame * DT);
+    const startBeat = Math.max(0, Math.min(daw.totalBeats - 0.5, snapBeat(rawStart)));
+    const durationBeats = Math.min(8, Math.max(1, daw.totalBeats - startBeat));
+    const resolved = resolvePresetRunner(preset);
+
+    const blk = {
+      id: slugifyId(preset.name, "clip"),
+      name: preset.name.toUpperCase().slice(0, 20),
+      presetId: preset.id,
+      startBeat,
+      durationBeats,
+      mode: preset.mode || "2d",
+      sticky: false,
+      enabled: true,
+      color: preset.color || "#6A6382",
+      params: preset.defaults ? JSON.parse(JSON.stringify(preset.defaults)) : {},
+      fn: resolved.ok ? resolved.fn : () => {},
+    };
+
+    track.blocks.push(blk);
+    ui.selectedBlockId = blk.id;
+    renderDawTracks();
+    renderInspector();
+    invalidateAndRerender();
+    scheduleSave();
+  }
+
+  function placeAudioOnTrack(audioId, trackId = null, dropBeat = 0) {
+    const entry = audioEngine.getMeta(audioId);
+    const meta = store.audioMeta[audioId];
+    if (!entry && !meta) return;
+
+    let track = trackId ? daw.tracks.find((t) => t.id === trackId && t.kind === "audio") : null;
+    if (!track) track = ensureTrackOfKind("audio");
+
+    const startBeat = Math.max(0, Math.min(daw.totalBeats - 0.5, snapBeat(dropBeat || 0)));
+    const audioDurBeats = entry ? daw.secToBeat(entry.duration) : 16;
+    const durationBeats = Math.max(0.5, Math.min(daw.totalBeats - startBeat, +audioDurBeats.toFixed(3)));
+    const fileName = (entry && entry.name) || (meta && meta.name) || "audio.wav";
+
+    const blk = {
+      id: slugifyId(fileName, "wav"),
+      name: fileName.replace(/\.[^.]+$/, "").slice(0, 22),
+      presetId: null,
+      audioId,
+      fileName,
+      trimStartSec: 0,
+      startBeat,
+      durationBeats,
+      mode: "audio",
+      sticky: false,
+      enabled: true,
+      color: "#2E7D5B",
+      params: { gain: 1.0 },
+      fn: null,
+    };
+
+    track.blocks.push(blk);
+    ui.selectedBlockId = blk.id;
+    renderDawTracks();
+    renderInspector();
+    resyncAudioIfPlaying();
+    scheduleSave();
+  }
+
+  async function ingestDroppedFiles(fileList, targetTrackId = null, dropBeat = 0) {
+    for (const file of Array.from(fileList || [])) {
+      const lower = file.name.toLowerCase();
+      if (/\.(wav|mp3|ogg|m4a|flac)$/.test(lower) || (file.type && file.type.startsWith("audio/"))) {
+        try {
+          const buf = await file.arrayBuffer();
+          const audioId = `audio-${file.name}`;
+          await audioEngine.decodeAndStore(audioId, buf, file.name);
+          await store.saveAudioBlob(audioId, file.name, buf);
+          renderAudioList();
+          placeAudioOnTrack(audioId, targetTrackId, dropBeat);
+        } catch (err) {
+          showRuntimeErrors([`WAV読み込み失敗 (${file.name}): ${err.message}`]);
+        }
+      } else if (lower.endsWith(".json")) {
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const res = await store.importBundle(parsed);
+          await store.persist();
+          if (res.kind === "project") {
+            loadProjectIntoEngine(store.getActiveProject());
+            projIoStatus.textContent = `プロジェクト読込: ${file.name}`;
+          } else {
+            renderPresetList();
+            placePresetOnTrack(res.id, targetTrackId, dropBeat);
+            projIoStatus.textContent = `ブロックプリセット読込: ${file.name}`;
+          }
+        } catch (err) {
+          showRuntimeErrors([`JSON読み込み失敗 (${file.name}): ${err.message}`]);
+        }
+      }
     }
   }
 
+  // --- Direct Pointer Drag-and-Drop (Move + Cross-Track + Left/Right Edge Resize) ---
+  function startClipPointerDrag(e, track, blk, mode) {
+    e.stopPropagation();
+    e.preventDefault();
+
+    const clipEl = e.currentTarget.closest(".daw-clip");
+    const laneEl = clipEl ? clipEl.closest("[data-track-lane]") : null;
+    if (!clipEl || !laneEl) return;
+
+    const laneRect = laneEl.getBoundingClientRect();
+    const { startBeat, durationBeats } = daw.getBlockTiming(blk);
+    blk.startBeat = startBeat;
+    blk.durationBeats = durationBeats;
+
+    ui.selectedBlockId = blk.id;
+    highlightActiveClips(timeline.currentFrame * DT);
+    renderInspector();
+
+    ui.drag = {
+      pointerId: e.pointerId,
+      mode, // "move" | "resize-left" | "resize-right"
+      blockId: blk.id,
+      block: blk,
+      track,
+      clipKind: blk.mode === "audio" ? "audio" : "visual",
+      startX: e.clientX,
+      startY: e.clientY,
+      laneWidth: Math.max(40, laneRect.width),
+      origStartBeat: startBeat,
+      origDurationBeats: durationBeats,
+      origTrimStartSec: Number(blk.trimStartSec || 0),
+      moved: false,
+    };
+
+    try {
+      clipEl.setPointerCapture(e.pointerId);
+    } catch {}
+  }
+
+  function handleClipPointerMove(e) {
+    const d = ui.drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+    d.moved = true;
+
+    const deltaBeats = (dx / d.laneWidth) * daw.totalBeats;
+    const minDur = Math.max(0.25, getSnapStep() || 0.25);
+    const blk = d.block;
+
+    if (d.mode === "move") {
+      const nextStart = Math.max(
+        0,
+        Math.min(daw.totalBeats - blk.durationBeats, snapBeat(d.origStartBeat + deltaBeats))
+      );
+      blk.startBeat = nextStart;
+
+      // Cross-track vertical dragging onto any compatible track lane
+      const lanes = dawTracksEl.querySelectorAll("[data-track-lane]");
+      for (const lane of lanes) {
+        const r = lane.getBoundingClientRect();
+        if (e.clientY >= r.top && e.clientY <= r.bottom) {
+          const targetId = lane.dataset.trackId;
+          const targetKind = lane.dataset.trackKind || "visual";
+          if (targetId && targetId !== d.track.id && targetKind === d.clipKind) {
+            const nextTr = daw.tracks.find((tr) => tr.id === targetId);
+            if (nextTr) {
+              d.track.blocks = d.track.blocks.filter((b) => b.id !== blk.id);
+              nextTr.blocks.push(blk);
+              d.track = nextTr;
+            }
+          }
+          break;
+        }
+      }
+    } else if (d.mode === "resize-right") {
+      let maxDur = daw.totalBeats - d.origStartBeat;
+      if (blk.mode === "audio" && blk.audioId) {
+        const entry = audioEngine.getMeta(blk.audioId);
+        if (entry) {
+          const availSec = Math.max(0.05, entry.duration - Number(blk.trimStartSec || 0));
+          maxDur = Math.min(maxDur, daw.secToBeat(availSec));
+        }
+      }
+      const nextDur = Math.max(minDur, Math.min(maxDur, snapBeat(d.origDurationBeats + deltaBeats)));
+      blk.durationBeats = nextDur;
+    } else if (d.mode === "resize-left") {
+      const origEnd = d.origStartBeat + d.origDurationBeats;
+      let minStart = 0;
+      if (blk.mode === "audio") {
+        // Cannot drag left edge before sample 0 of audio file
+        const maxLeftShiftBeats = daw.secToBeat(d.origTrimStartSec);
+        minStart = Math.max(0, d.origStartBeat - maxLeftShiftBeats);
+      }
+      const nextStart = Math.max(
+        minStart,
+        Math.min(origEnd - minDur, snapBeat(d.origStartBeat + deltaBeats))
+      );
+      const actualDelta = nextStart - d.origStartBeat;
+      blk.startBeat = nextStart;
+      blk.durationBeats = +(origEnd - nextStart).toFixed(4);
+      if (blk.mode === "audio") {
+        blk.trimStartSec = Math.max(0, d.origTrimStartSec + daw.beatToSec(actualDelta));
+      }
+    }
+
+    renderDawTracks();
+    updateInspectorTimingMeta();
+    invalidateAndRerender();
+  }
+
+  function handleClipPointerUp(e) {
+    const d = ui.drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    ui.drag = null;
+
+    renderDawTracks();
+    renderInspector();
+    if (d.moved) {
+      invalidateAndRerender();
+      resyncAudioIfPlaying();
+      scheduleSave();
+    }
+  }
+
+  window.addEventListener("pointermove", handleClipPointerMove);
+  window.addEventListener("pointerup", handleClipPointerUp);
+  window.addEventListener("pointercancel", handleClipPointerUp);
+
+  // --- Render DAW Tracks (Visual + Audio Waveforms + Drag/Drop Targets) ---
   function renderDawTracks() {
     dawTracksEl.innerHTML = "";
     const bars = Math.max(1, Math.round(daw.totalBeats / 4));
-    updateTargetTrackBadge();
 
     daw.tracks.forEach((track) => {
+      const isAudioTrack = track.kind === "audio";
       const audible = daw.isTrackAudible(track);
-      const isTarget = track.id === ui.targetTrackId;
+
       const row = document.createElement("div");
       row.className = "flex items-stretch border-b border-[#E4E4E0] last:border-b-0";
 
+      // Track Header
       const head = document.createElement("div");
-      head.className = `w-20 sm:w-24 shrink-0 px-1.5 py-1.5 border-r border-[#E4E4E0] flex items-center justify-between gap-1 cursor-pointer ${
-        isTarget ? "bg-[#EFEFEA]" : "bg-[#FAFAF8]"
+      head.className = `w-28 sm:w-32 shrink-0 px-2 py-1.5 border-r border-[#E4E4E0] flex items-center justify-between gap-1 ${
+        isAudioTrack ? "bg-[#F3F8F5]" : "bg-[#FAFAF8]"
       }`;
-      head.addEventListener("click", () => {
-        ui.targetTrackId = track.id;
-        renderDawTracks();
-      });
+
+      const nameWrap = document.createElement("div");
+      nameWrap.className = "flex items-center gap-1 min-w-0";
 
       const title = document.createElement("span");
-      title.className = "text-[11px] font-mono font-semibold text-[#111114] truncate";
+      title.className = `text-[11px] font-mono font-semibold truncate ${
+        isAudioTrack ? "text-[#1E6E42]" : "text-[#111114]"
+      }`;
       title.style.opacity = audible ? "1" : "0.35";
       title.textContent = track.name;
+
+      const kindTag = document.createElement("span");
+      kindTag.className = "text-[9px] font-mono text-[#8A8A86]";
+      kindTag.textContent = isAudioTrack ? "WAV" : "FX";
+
+      nameWrap.append(title, kindTag);
 
       const btnRow = document.createElement("div");
       btnRow.className = "flex items-center gap-0.5 shrink-0";
@@ -432,6 +675,7 @@ async function initDawStudio() {
         track.mute = !track.mute;
         renderDawTracks();
         invalidateAndRerender();
+        resyncAudioIfPlaying();
         scheduleSave();
       });
 
@@ -446,17 +690,24 @@ async function initDawStudio() {
         track.solo = !track.solo;
         renderDawTracks();
         invalidateAndRerender();
+        resyncAudioIfPlaying();
         scheduleSave();
       });
 
       btnRow.append(mBtn, sBtn);
-      head.append(title, btnRow);
+      head.append(nameWrap, btnRow);
 
+      // Track Lane
       const lane = document.createElement("div");
-      lane.className = "relative flex-1 h-11 bg-white overflow-hidden touch-none cursor-ew-resize";
+      lane.className = `relative flex-1 ${
+        isAudioTrack ? "h-12 bg-[#FBFDFB]" : "h-11 bg-white"
+      } overflow-hidden touch-none cursor-ew-resize`;
       lane.dataset.trackLane = "true";
+      lane.dataset.trackId = track.id;
+      lane.dataset.trackKind = isAudioTrack ? "audio" : "visual";
       lane.style.opacity = audible ? "1" : "0.35";
 
+      // Bar Gridlines
       for (let i = 1; i < bars; i++) {
         const gl = document.createElement("div");
         gl.className = "absolute top-0 bottom-0 border-l border-[#F0F0EC] pointer-events-none";
@@ -464,41 +715,101 @@ async function initDawStudio() {
         lane.appendChild(gl);
       }
 
+      // HTML5 Drop Target for Sidebar Presets, Sidebar WAVs, and OS Files
+      lane.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        lane.classList.add("lane-drop-over");
+      });
+      lane.addEventListener("dragleave", () => {
+        lane.classList.remove("lane-drop-over");
+      });
+      lane.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        lane.classList.remove("lane-drop-over");
+        const rect = lane.getBoundingClientRect();
+        const dropBeat = ((e.clientX - rect.left) / Math.max(1, rect.width)) * daw.totalBeats;
+
+        const presetId = e.dataTransfer.getData("application/x-mv-preset");
+        const audioId = e.dataTransfer.getData("application/x-mv-audio");
+
+        if (presetId) {
+          placePresetOnTrack(presetId, isAudioTrack ? null : track.id, dropBeat);
+        } else if (audioId) {
+          placeAudioOnTrack(audioId, isAudioTrack ? track.id : null, dropBeat);
+        } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          await ingestDroppedFiles(e.dataTransfer.files, track.id, dropBeat);
+        }
+      });
+
+      // Clips on Lane
       track.blocks.forEach((blk) => {
         const { startSec, durationSec, startBeat, durationBeats } = daw.getBlockTiming(blk);
-        const clip = document.createElement("button");
-        clip.type = "button";
+        const clip = document.createElement("div");
+        clip.className =
+          "daw-clip absolute top-1 bottom-1 rounded overflow-hidden select-none cursor-grab active:cursor-grabbing text-white";
         clip.dataset.blockId = blk.id;
         clip.dataset.start = String(startSec);
         clip.dataset.end = String(startSec + durationSec);
 
         const leftPct = (startBeat / daw.totalBeats) * 100;
-        const widthPct = Math.max(2.5, (durationBeats / daw.totalBeats) * 100);
+        const widthPct = Math.max(1.8, (durationBeats / daw.totalBeats) * 100);
         clip.style.left = `${leftPct}%`;
         clip.style.width = `${widthPct}%`;
-        clip.style.backgroundColor = blk.color || "#111114";
-        clip.style.opacity = blk.enabled ? "0.92" : "0.25";
+        clip.style.backgroundColor = blk.color || (blk.mode === "audio" ? "#2E7D5B" : "#6A6382");
+        clip.style.opacity = blk.enabled ? "0.94" : "0.28";
 
-        clip.className =
-          "absolute top-1 bottom-1 rounded px-1.5 text-left overflow-hidden flex flex-col justify-center text-white select-none cursor-pointer";
+        // Waveform background canvas for WAV clips
+        if (blk.mode === "audio" && blk.audioId) {
+          const entry = audioEngine.getMeta(blk.audioId);
+          if (entry) {
+            const wfCanvas = document.createElement("canvas");
+            wfCanvas.width = 240;
+            wfCanvas.height = 38;
+            wfCanvas.className = "absolute inset-0 w-full h-full pointer-events-none opacity-85";
+            drawClipWaveform(wfCanvas, entry, Number(blk.trimStartSec || 0), durationSec);
+            clip.appendChild(wfCanvas);
+          }
+        }
+
+        // Clip Label
+        const inner = document.createElement("div");
+        inner.className = "relative z-[2] h-full px-2.5 flex flex-col justify-center pointer-events-none";
 
         const label = document.createElement("span");
-        label.className = "text-[10px] font-mono font-bold leading-tight truncate block";
+        label.className = "text-[10px] font-mono font-bold leading-tight truncate drop-shadow-xs";
         label.textContent = blk.name;
 
         const sub = document.createElement("span");
-        sub.className = "text-[9px] font-mono opacity-80 leading-tight truncate block";
-        sub.textContent = `${blk.mode.toUpperCase()} · ${durationBeats}b`;
+        sub.className = "text-[9px] font-mono opacity-85 leading-tight truncate";
+        sub.textContent =
+          blk.mode === "audio"
+            ? `WAV · ${durationBeats.toFixed(1)}b`
+            : `${blk.mode.toUpperCase()} · ${durationBeats}b`;
 
-        clip.append(label, sub);
-        clip.addEventListener("click", (e) => {
-          e.stopPropagation();
-          ui.selectedBlockId = blk.id;
-          ui.targetTrackId = track.id;
-          renderDawTracks();
-          renderInspector();
-          switchTab("inspect");
-          highlightActiveClips(timeline.currentFrame * DT);
+        inner.append(label, sub);
+        clip.appendChild(inner);
+
+        // Left & Right Edge Resize Handles
+        const leftHandle = document.createElement("div");
+        leftHandle.className = "clip-handle left-0";
+        leftHandle.dataset.resize = "left";
+        leftHandle.addEventListener("pointerdown", (e) =>
+          startClipPointerDrag(e, track, blk, "resize-left")
+        );
+
+        const rightHandle = document.createElement("div");
+        rightHandle.className = "clip-handle right-0";
+        rightHandle.dataset.resize = "right";
+        rightHandle.addEventListener("pointerdown", (e) =>
+          startClipPointerDrag(e, track, blk, "resize-right")
+        );
+
+        clip.append(leftHandle, rightHandle);
+
+        // Body Move Drag
+        clip.addEventListener("pointerdown", (e) => {
+          if (e.target.dataset && e.target.dataset.resize) return;
+          startClipPointerDrag(e, track, blk, "move");
         });
 
         lane.appendChild(clip);
@@ -511,32 +822,115 @@ async function initDawStudio() {
     highlightActiveClips(timeline.currentFrame * DT);
   }
 
-  addTrackBtn.addEventListener("click", () => {
-    const nextNum = daw.tracks.length + 1;
+  addVTrackBtn.addEventListener("click", () => {
+    const vCount = daw.tracks.filter((t) => (t.kind || "visual") === "visual").length + 1;
     const tr = {
-      id: `tr-${Date.now().toString(36)}`,
-      name: String(nextNum).padStart(2, "0"),
+      id: `tr-v-${Date.now().toString(36)}`,
+      name: String(vCount).padStart(2, "0"),
+      kind: "visual",
       mute: false,
       solo: false,
       blocks: [],
     };
-    daw.tracks.push(tr);
-    ui.targetTrackId = tr.id;
+    const firstAudioIdx = daw.tracks.findIndex((t) => t.kind === "audio");
+    if (firstAudioIdx >= 0) daw.tracks.splice(firstAudioIdx, 0, tr);
+    else daw.tracks.push(tr);
     renderDawTracks();
-    renderInspector();
     scheduleSave();
   });
 
-  // --- INSPECT TAB (Block Timing + Dynamic Per-Block Parameters) ---
+  addATrackBtn.addEventListener("click", () => {
+    const aCount = daw.tracks.filter((t) => t.kind === "audio").length + 1;
+    daw.tracks.push({
+      id: `tr-a-${Date.now().toString(36)}`,
+      name: `A${aCount}`,
+      kind: "audio",
+      mute: false,
+      solo: false,
+      blocks: [],
+    });
+    renderDawTracks();
+    scheduleSave();
+  });
+
+  // Global OS file drop onto timeline area
+  paneTimeline.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && e.dataTransfer.types.includes("Files")) {
+      e.preventDefault();
+      paneTimeline.classList.add("file-drop-active");
+    }
+  });
+  paneTimeline.addEventListener("dragleave", () => {
+    paneTimeline.classList.remove("file-drop-active");
+  });
+  paneTimeline.addEventListener("drop", () => {
+    paneTimeline.classList.remove("file-drop-active");
+  });
+
+  // --- INSPECT TAB ---
+  function updateInspectorTimingMeta() {
+    const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
+    if (!found) return;
+    const { track, block } = found;
+    const { startBeat, durationBeats } = daw.getBlockTiming(block);
+    const extra =
+      block.mode === "audio" && block.trimStartSec
+        ? ` · in ${Number(block.trimStartSec).toFixed(2)}s`
+        : "";
+    inspTimingMeta.textContent = `TR ${track.name} · start ${startBeat}b · len ${durationBeats}b${extra}`;
+  }
+
   function renderParamSlidersForBlock(block) {
     paramSlidersEl.innerHTML = "";
+
+    // Audio Clip Inspector (Gain slider)
+    if (block.mode === "audio") {
+      paramSavePresetBtn.classList.add("hidden");
+      const defs = [
+        { key: "gain", label: "音量 (Gain)", type: "range", min: 0.0, max: 2.0, step: 0.02, digits: 2 },
+      ];
+      defs.forEach((spec) => {
+        const curVal = block.params && block.params[spec.key] !== undefined ? block.params[spec.key] : 1.0;
+        const wrap = document.createElement("label");
+        wrap.className = "block space-y-0.5";
+        const head = document.createElement("div");
+        head.className = "flex items-center justify-between text-[11px] font-mono";
+        const name = document.createElement("span");
+        name.className = "text-[#525250]";
+        name.textContent = spec.label;
+        const valSpan = document.createElement("span");
+        valSpan.className = "tabular-nums text-[#111114] font-semibold";
+        valSpan.textContent = Number(curVal).toFixed(spec.digits);
+        head.append(name, valSpan);
+
+        const input = document.createElement("input");
+        input.type = "range";
+        input.min = String(spec.min);
+        input.max = String(spec.max);
+        input.step = String(spec.step);
+        input.value = String(curVal);
+        input.className = "w-full accent-[#111114]";
+        input.addEventListener("input", () => {
+          const v = Number(input.value);
+          block.params[spec.key] = v;
+          valSpan.textContent = v.toFixed(spec.digits);
+          resyncAudioIfPlaying();
+          scheduleSave();
+        });
+        wrap.append(head, input);
+        paramSlidersEl.appendChild(wrap);
+      });
+      return;
+    }
+
+    paramSavePresetBtn.classList.remove("hidden");
     const preset = store.presets[block.presetId];
     const defs = (preset && Array.isArray(preset.paramDefs) && preset.paramDefs) || [];
 
     if (defs.length === 0) {
       const empty = document.createElement("p");
-      empty.className = "text-[11px] font-mono text-[#8A8A86] col-span-full";
-      empty.textContent = "このブロックにパラメータ定義はありません（CODE編集から paramDefs を追加できます）";
+      empty.className = "text-[11px] font-mono text-[#8A8A86]";
+      empty.textContent = "調整可能なパラメータはありません";
       paramSlidersEl.appendChild(empty);
       return;
     }
@@ -561,7 +955,8 @@ async function initDawStudio() {
         head.append(name);
 
         const sel = document.createElement("select");
-        sel.className = "w-full px-2 py-1 rounded border border-[#E4E4E0] text-xs font-mono bg-[#FAFAF8] text-[#111114]";
+        sel.className =
+          "w-full px-2 py-1 rounded border border-[#E4E4E0] text-xs font-mono bg-[#FAFAF8] text-[#111114]";
         spec.options.forEach((opt) => {
           const o = document.createElement("option");
           o.value = opt.value;
@@ -628,33 +1023,24 @@ async function initDawStudio() {
     inspEmpty.classList.add("hidden");
     inspBody.classList.remove("hidden");
 
-    const { track, block } = found;
-    const { startBeat, durationBeats } = daw.getBlockTiming(block);
-
+    const { block } = found;
     inspNameInput.value = block.name || "";
-    inspModeBadge.textContent = (block.mode || "2d").toUpperCase();
+    inspModeBadge.textContent = block.mode === "audio" ? "WAV" : (block.mode || "2d").toUpperCase();
+    inspSticky.classList.toggle("hidden", block.mode === "audio");
 
-    inspTrackSelect.innerHTML = "";
-    daw.tracks.forEach((tr) => {
-      const opt = document.createElement("option");
-      opt.value = tr.id;
-      opt.textContent = `TR ${tr.name}`;
-      if (tr.id === track.id) opt.selected = true;
-      inspTrackSelect.appendChild(opt);
-    });
-
-    inspStartVal.textContent = `${startBeat}b`;
-    inspDurVal.textContent = `${durationBeats}b`;
-
-    inspSticky.className = block.sticky
-      ? "px-2 py-1 rounded text-[11px] font-mono font-semibold bg-[#111114] text-white"
-      : "px-2 py-1 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#737370]";
+    inspSticky.className =
+      block.mode === "audio"
+        ? "hidden"
+        : block.sticky
+        ? "px-2 py-1 rounded text-[11px] font-mono font-semibold bg-[#111114] text-white"
+        : "px-2 py-1 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#737370]";
 
     inspToggle.textContent = block.enabled ? "ON" : "OFF";
     inspToggle.className = block.enabled
       ? "px-2 py-1 rounded text-[11px] font-mono font-semibold bg-[#111114] text-white"
       : "px-2 py-1 rounded text-[11px] font-mono font-medium bg-[#E53524] text-white";
 
+    updateInspectorTimingMeta();
     renderParamSlidersForBlock(block);
   }
 
@@ -662,13 +1048,11 @@ async function initDawStudio() {
     if (!ui.selectedBlockId) return;
     const found = daw.findBlock(ui.selectedBlockId);
     if (!found) return;
-    const { startBeat, durationBeats } = daw.getBlockTiming(found.block);
-    found.block.startBeat = startBeat;
-    found.block.durationBeats = durationBeats;
     mutator(found.track, found.block);
     renderDawTracks();
     renderInspector();
     invalidateAndRerender();
+    resyncAudioIfPlaying();
     scheduleSave();
   }
 
@@ -678,26 +1062,13 @@ async function initDawStudio() {
     })
   );
 
-  inspTrackSelect.addEventListener("change", () => {
-    const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
-    if (!found) return;
-    const nextTrack = daw.tracks.find((tr) => tr.id === inspTrackSelect.value);
-    if (!nextTrack || nextTrack.id === found.track.id) return;
-    found.track.blocks = found.track.blocks.filter((b) => b.id !== found.block.id);
-    nextTrack.blocks.push(found.block);
-    ui.targetTrackId = nextTrack.id;
-    renderDawTracks();
-    renderInspector();
-    invalidateAndRerender();
-    scheduleSave();
-  });
-
   inspJump.addEventListener("click", () => {
     const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
     if (!found) return;
     const { startSec } = daw.getBlockTiming(found.block);
     ui.floatFrame = Math.round(startSec * FPS);
     renderAtFrame(ui.floatFrame);
+    resyncAudioIfPlaying();
   });
 
   inspSticky.addEventListener("click", () =>
@@ -712,50 +1083,29 @@ async function initDawStudio() {
     })
   );
 
-  const nudgeStart = (delta) =>
-    mutateSelectedBlock((_, b) => {
-      b.startBeat = Math.max(0, Math.min(daw.totalBeats - 0.25, +(b.startBeat + delta).toFixed(3)));
-    });
-
-  const nudgeDur = (delta) =>
-    mutateSelectedBlock((_, b) => {
-      b.durationBeats = Math.max(
-        0.25,
-        Math.min(daw.totalBeats - b.startBeat, +(b.durationBeats + delta).toFixed(3))
-      );
-    });
-
-  inspStartM1.addEventListener("click", () => nudgeStart(-1));
-  inspStartMQ.addEventListener("click", () => nudgeStart(-0.25));
-  inspStartPQ.addEventListener("click", () => nudgeStart(0.25));
-  inspStartP1.addEventListener("click", () => nudgeStart(1));
-  inspDurM1.addEventListener("click", () => nudgeDur(-1));
-  inspDurMQ.addEventListener("click", () => nudgeDur(-0.25));
-  inspDurPQ.addEventListener("click", () => nudgeDur(0.25));
-  inspDurP1.addEventListener("click", () => nudgeDur(1));
-
   inspDup.addEventListener("click", () => {
     const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
     if (!found) return;
     const src = found.block;
-    const preset = store.presets[src.presetId];
-    const resolved = resolvePresetRunner(preset);
+    const preset = src.presetId ? store.presets[src.presetId] : null;
+    const resolved = preset ? resolvePresetRunner(preset) : { ok: false, fn: null };
     const clone = {
       ...JSON.parse(JSON.stringify({ ...src, fn: undefined })),
-      id: slugifyId(src.name, "clip"),
+      id: slugifyId(src.name, src.mode === "audio" ? "wav" : "clip"),
       name: `${src.name} COPY`,
       startBeat: Math.min(daw.totalBeats - 1, +(src.startBeat + 1).toFixed(3)),
-      fn: resolved.ok ? resolved.fn : () => {},
+      fn: src.mode === "audio" ? null : resolved.ok ? resolved.fn : () => {},
     };
     found.track.blocks.push(clone);
     ui.selectedBlockId = clone.id;
     renderDawTracks();
     renderInspector();
     invalidateAndRerender();
+    resyncAudioIfPlaying();
     scheduleSave();
   });
 
-  inspDel.addEventListener("click", () => {
+  function deleteSelectedBlock() {
     const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
     if (!found) return;
     threeRegistry.disposeClip(found.block.id);
@@ -770,26 +1120,22 @@ async function initDawStudio() {
     renderDawTracks();
     renderInspector();
     invalidateAndRerender();
+    resyncAudioIfPlaying();
     scheduleSave();
-  });
+  }
 
-  inspEditCode.addEventListener("click", () => {
-    const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
-    if (!found) return;
-    const preset = store.presets[found.block.presetId];
-    if (preset && preset.source === "custom") {
-      openPresetInCodeEditor(preset.id);
-      switchTab("blocks");
-    } else {
-      // Built-in preset: open Blocks tab with a fresh custom template or show presets
-      switchTab("blocks");
-      ceStatus.textContent = "ビルトインブロックはそのまま利用するか、カスタムブロックを新規作成/編集してください。";
-    }
-  });
+  inspDel.addEventListener("click", deleteSelectedBlock);
 
   paramResetBtn.addEventListener("click", () => {
     const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
     if (!found) return;
+    if (found.block.mode === "audio") {
+      found.block.params = { gain: 1.0 };
+      renderInspector();
+      resyncAudioIfPlaying();
+      scheduleSave();
+      return;
+    }
     const preset = store.presets[found.block.presetId];
     if (!preset || !preset.defaults) return;
     found.block.params = JSON.parse(JSON.stringify(preset.defaults));
@@ -809,114 +1155,66 @@ async function initDawStudio() {
         paramCopyBtn.textContent = "COPY";
       }, 1200);
     } catch {
-      window.prompt("Block Parameters JSON:", text);
+      window.prompt("Parameters JSON:", text);
     }
   });
 
-  paramSavePresetBtn.addEventListener("click", () => {
+  paramSavePresetBtn.addEventListener("click", async () => {
     const found = ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId) : null;
-    if (!found) return;
+    if (!found || found.block.mode === "audio") return;
     const srcPreset = store.presets[found.block.presetId];
     if (!srcPreset) return;
 
-    const newName = window.prompt("新しいプリセット名を入力してください", `${found.block.name} Preset`);
+    const newName = window.prompt("プリセット名を入力", `${found.block.name} Preset`);
     if (!newName || !newName.trim()) return;
 
-    if (srcPreset.source === "custom" && !srcPreset.baseBuiltinId) {
-      const newPreset = {
-        ...JSON.parse(JSON.stringify(srcPreset)),
-        id: slugifyId(newName, "blk"),
-        name: newName.trim(),
-        defaults: JSON.parse(JSON.stringify(found.block.params || {})),
-        source: "custom",
-      };
-      store.putPreset(newPreset);
-      found.block.presetId = newPreset.id;
-    } else {
-      const baseId = srcPreset.baseBuiltinId || srcPreset.id;
-      const newPreset = {
-        id: slugifyId(newName, "blk"),
-        name: newName.trim(),
-        mode: found.block.mode,
-        color: found.block.color || srcPreset.color,
-        source: "custom",
-        baseBuiltinId: baseId,
-        description: `${srcPreset.name} プリセット`,
-        paramDefs: JSON.parse(JSON.stringify(srcPreset.paramDefs || [])),
-        defaults: JSON.parse(JSON.stringify(found.block.params || {})),
-        code: "",
-      };
-      store.putPreset(newPreset);
-      found.block.presetId = newPreset.id;
-    }
+    const newPreset =
+      srcPreset.source === "custom" && !srcPreset.baseBuiltinId
+        ? {
+            ...JSON.parse(JSON.stringify(srcPreset)),
+            id: slugifyId(newName, "blk"),
+            name: newName.trim(),
+            defaults: JSON.parse(JSON.stringify(found.block.params || {})),
+            source: "custom",
+          }
+        : {
+            id: slugifyId(newName, "blk"),
+            name: newName.trim(),
+            mode: found.block.mode,
+            color: found.block.color || srcPreset.color,
+            source: "custom",
+            baseBuiltinId: srcPreset.baseBuiltinId || srcPreset.id,
+            description: `${srcPreset.name} プリセット`,
+            paramDefs: JSON.parse(JSON.stringify(srcPreset.paramDefs || [])),
+            defaults: JSON.parse(JSON.stringify(found.block.params || {})),
+            code: "",
+          };
+
+    await store.putPreset(newPreset);
+    found.block.presetId = newPreset.id;
     renderPresetList();
     scheduleSave();
   });
 
-  // --- BLOCKS TAB (Decoupled Preset Library + Live Code Editor) ---
-  function addBlockFromPreset(presetId) {
-    const preset = store.presets[presetId];
-    if (!preset) return;
-    const track = daw.tracks.find((tr) => tr.id === ui.targetTrackId) || daw.tracks[0];
-    if (!track) return;
-
-    const curBeat = Math.floor(daw.secToBeat(timeline.currentFrame * DT) * 4) / 4;
-    const startBeat = Math.max(0, Math.min(daw.totalBeats - 1, curBeat));
-    const durationBeats = Math.min(8, Math.max(1, daw.totalBeats - startBeat));
-    const resolved = resolvePresetRunner(preset);
-
-    const newBlk = {
-      id: slugifyId(preset.name, "clip"),
-      name: preset.name.toUpperCase().slice(0, 18),
-      presetId: preset.id,
-      startBeat,
-      durationBeats,
-      mode: preset.mode || "2d",
-      sticky: false,
-      enabled: true,
-      color: preset.color || "#6A6382",
-      params: preset.defaults ? JSON.parse(JSON.stringify(preset.defaults)) : {},
-      fn: resolved.ok ? resolved.fn : () => {},
-    };
-
-    track.blocks.push(newBlk);
-    ui.selectedBlockId = newBlk.id;
-    renderDawTracks();
-    renderInspector();
-    invalidateAndRerender();
-    scheduleSave();
-    switchTab("inspect");
-  }
-
-  function openPresetInCodeEditor(presetId) {
-    const preset = store.presets[presetId];
-    if (!preset || preset.source === "builtin") return;
-    ui.editingPresetId = preset.id;
-    codeEditorCard.classList.remove("hidden");
-    ceName.value = preset.name || "";
-    ceMode.value = preset.mode || "2d";
-    ceColor.value = preset.color || "#3F7D6A";
-    ceIdLabel.textContent = preset.id;
-    ceCode.value = preset.code || "";
-    ceParamDefs.value = JSON.stringify(preset.paramDefs || [], null, 2);
-    ceStatus.className = "text-[11px] font-mono text-[#737370]";
-    ceStatus.textContent = "編集後 APPLY LIVE でタイムライン上の全ブロックへ即時反映・保存されます。";
-  }
-
+  // --- BLOCKS & WAV LIBRARY TAB ---
   function renderPresetList() {
     presetListEl.innerHTML = "";
-    const allPresets = Object.values(store.presets);
+    Object.values(store.presets).forEach((preset) => {
+      const card = document.createElement("div");
+      card.draggable = true;
+      card.className =
+        "rounded border border-[#E4E4E0] bg-[#FAFAF8] hover:border-[#111114] px-2.5 py-2 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing";
 
-    allPresets.forEach((preset) => {
-      const row = document.createElement("div");
-      row.className =
-        "rounded border border-[#E4E4E0] bg-[#FAFAF8] px-2.5 py-2 flex flex-wrap items-center justify-between gap-2";
+      card.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("application/x-mv-preset", preset.id);
+        e.dataTransfer.effectAllowed = "copy";
+      });
 
       const left = document.createElement("div");
       left.className = "min-w-0 flex-1";
 
-      const topLine = document.createElement("div");
-      topLine.className = "flex items-center gap-1.5 flex-wrap";
+      const top = document.createElement("div");
+      top.className = "flex items-center gap-1.5";
 
       const dot = document.createElement("span");
       dot.className = "w-2.5 h-2.5 rounded-full shrink-0";
@@ -927,25 +1225,17 @@ async function initDawStudio() {
       name.textContent = preset.name;
 
       const modeTag = document.createElement("span");
-      modeTag.className = "px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#EDEDEA] text-[#525250]";
+      modeTag.className = "px-1 py-0.5 rounded text-[9px] font-mono bg-[#EDEDEA] text-[#525250] shrink-0";
       modeTag.textContent = (preset.mode || "2d").toUpperCase();
 
-      const srcTag = document.createElement("span");
-      srcTag.className =
-        preset.source === "builtin"
-          ? "px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#E6EDF5] text-[#2C5282]"
-          : "px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#E6F4EA] text-[#1E6E42]";
-      srcTag.textContent = preset.source === "builtin" ? "BUILTIN" : "CUSTOM";
-
-      topLine.append(dot, name, modeTag, srcTag);
+      top.append(dot, name, modeTag);
+      left.appendChild(top);
 
       if (preset.description) {
         const desc = document.createElement("div");
         desc.className = "text-[10px] text-[#737370] mt-0.5 truncate";
         desc.textContent = preset.description;
-        left.append(topLine, desc);
-      } else {
-        left.append(topLine);
+        left.appendChild(desc);
       }
 
       const actions = document.createElement("div");
@@ -953,162 +1243,143 @@ async function initDawStudio() {
 
       const addBtn = document.createElement("button");
       addBtn.type = "button";
-      addBtn.textContent = "+ ADD";
-      addBtn.className = "px-2 py-1 rounded text-[10px] font-mono font-semibold bg-[#111114] text-white";
-      addBtn.addEventListener("click", () => addBlockFromPreset(preset.id));
+      addBtn.textContent = "+";
+      addBtn.title = "トラックに配置";
+      addBtn.className = "w-6 h-6 rounded text-xs font-mono font-bold bg-[#111114] text-white";
+      addBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        placePresetOnTrack(preset.id);
+      });
       actions.appendChild(addBtn);
 
       if (preset.source === "custom") {
-        if (!preset.baseBuiltinId) {
-          const editBtn = document.createElement("button");
-          editBtn.type = "button";
-          editBtn.textContent = "EDIT";
-          editBtn.className = "px-2 py-1 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#111114]";
-          editBtn.addEventListener("click", () => openPresetInCodeEditor(preset.id));
-          actions.appendChild(editBtn);
-
-          const cloneBtn = document.createElement("button");
-          cloneBtn.type = "button";
-          cloneBtn.textContent = "CLONE";
-          cloneBtn.className = "px-2 py-1 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#111114]";
-          cloneBtn.addEventListener("click", () => {
-            const cloned = {
-              ...JSON.parse(JSON.stringify(preset)),
-              id: slugifyId(preset.name, "blk"),
-              name: `${preset.name} Copy`,
-              source: "custom",
-            };
-            store.putPreset(cloned);
-            renderPresetList();
-            openPresetInCodeEditor(cloned.id);
-            scheduleSave();
-          });
-          actions.appendChild(cloneBtn);
-        } else {
-          const expBtn = document.createElement("button");
-          expBtn.type = "button";
-          expBtn.textContent = "JSON";
-          expBtn.className = "px-2 py-1 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#111114]";
-          expBtn.addEventListener("click", () => downloadJson(`${preset.id}.json`, preset));
-          actions.appendChild(expBtn);
-        }
+        const expBtn = document.createElement("button");
+        expBtn.type = "button";
+        expBtn.textContent = "↓";
+        expBtn.title = "ローカルJSONとして保存";
+        expBtn.className = "w-6 h-6 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#111114]";
+        expBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          downloadJson(`${preset.id}.json`, preset);
+        });
+        actions.appendChild(expBtn);
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
-        delBtn.textContent = "DEL";
-        delBtn.className = "px-2 py-1 rounded text-[10px] font-mono bg-[#FEE2E2] text-[#B91C1C]";
-        delBtn.addEventListener("click", () => {
-          store.deletePreset(preset.id);
-          if (ui.editingPresetId === preset.id) {
-            ui.editingPresetId = null;
-            codeEditorCard.classList.add("hidden");
-          }
+        delBtn.textContent = "×";
+        delBtn.title = "プリセットを削除";
+        delBtn.className = "w-6 h-6 rounded text-xs font-mono bg-[#FEE2E2] text-[#B91C1C]";
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          await store.deletePreset(preset.id);
           renderPresetList();
           scheduleSave();
         });
         actions.appendChild(delBtn);
       }
 
-      row.append(left, actions);
-      presetListEl.appendChild(row);
+      card.append(left, actions);
+      presetListEl.appendChild(card);
     });
   }
 
-  presetNewBtn.addEventListener("click", () => {
-    const newPreset = {
-      id: slugifyId("custom", "blk"),
-      name: "Custom Block",
-      mode: "2d",
-      color: "#3F7D6A",
-      source: "custom",
-      description: "カスタムJSブロック",
-      paramDefs: [
-        { key: "radius", label: "サイズ", type: "range", min: 10, max: 200, step: 2, digits: 0 },
-        { key: "alpha", label: "不透明度", type: "range", min: 0.05, max: 1.0, step: 0.05, digits: 2 },
-      ],
-      defaults: { radius: 60, alpha: 0.9 },
-      code: `// 2D 描画サンプル
-const r = (params.radius ?? 60) * (0.7 + 0.3 * Math.sin(beat * Math.PI * 2));
-ctx.save();
-ctx.strokeStyle = \`rgba(255, 255, 255, \${params.alpha ?? 0.9})\`;
-ctx.lineWidth = 2;
-ctx.beginPath();
-ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2);
-ctx.stroke();
-ctx.restore();`,
-    };
-    store.putPreset(newPreset);
-    renderPresetList();
-    openPresetInCodeEditor(newPreset.id);
-    scheduleSave();
-  });
-
-  function applyLiveCodeEditor() {
-    if (!ui.editingPresetId) return;
-    const preset = store.presets[ui.editingPresetId];
-    if (!preset) return;
-
-    const codeText = ceCode.value;
-    const compiled = compilePresetCode(codeText);
-    if (!compiled.ok) {
-      ceStatus.className = "text-[11px] font-mono text-[#B91C1C]";
-      ceStatus.textContent = `構文エラー: ${compiled.error}`;
+  function renderAudioList() {
+    audioListEl.innerHTML = "";
+    const items = Object.values(store.audioMeta);
+    if (items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "text-[10px] font-mono text-[#9A9A96] py-1";
+      empty.textContent = "読み込まれたWAVはありません";
+      audioListEl.appendChild(empty);
       return;
     }
 
-    let parsedDefs = preset.paramDefs || [];
+    items.forEach((meta) => {
+      const entry = audioEngine.getMeta(meta.id);
+      const card = document.createElement("div");
+      card.draggable = true;
+      card.className =
+        "rounded border border-[#D4E6DC] bg-[#F3F8F5] hover:border-[#1E6E42] px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing";
+
+      card.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("application/x-mv-audio", meta.id);
+        e.dataTransfer.effectAllowed = "copy";
+      });
+
+      const left = document.createElement("div");
+      left.className = "min-w-0 flex-1";
+      const nm = document.createElement("div");
+      nm.className = "text-xs font-mono font-bold text-[#1E6E42] truncate";
+      nm.textContent = meta.name;
+      const dur = document.createElement("div");
+      dur.className = "text-[10px] font-mono text-[#527C65]";
+      dur.textContent = entry ? `${entry.duration.toFixed(2)}s` : "WAV";
+      left.append(nm, dur);
+
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.textContent = "+";
+      addBtn.title = "音声トラックに配置";
+      addBtn.className = "w-6 h-6 rounded text-xs font-mono font-bold bg-[#1E6E42] text-white shrink-0";
+      addBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        placeAudioOnTrack(meta.id, null, daw.secToBeat(timeline.currentFrame * DT));
+      });
+
+      card.append(left, addBtn);
+      audioListEl.appendChild(card);
+    });
+  }
+
+  blockImportInput.addEventListener("change", async (e) => {
+    await ingestDroppedFiles(e.target.files);
+    blockImportInput.value = "";
+  });
+
+  wavImportInput.addEventListener("change", async (e) => {
+    await ingestDroppedFiles(e.target.files, null, daw.secToBeat(timeline.currentFrame * DT));
+    wavImportInput.value = "";
+  });
+
+  // --- LOCAL FOLDER & PROJECTS TAB ---
+  function updateLocalFsUi(message = "") {
+    if (store.localFs.connected) {
+      localFsBadge.textContent = `CONNECTED: ${store.localFs.folderName}`;
+      localFsBadge.className = "text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6E42]";
+      localFsDisconnect.classList.remove("hidden");
+    } else {
+      localFsBadge.textContent = isLocalFsSupported() ? "BROWSER ONLY" : "JSON MODE";
+      localFsBadge.className = "text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]";
+      localFsDisconnect.classList.add("hidden");
+    }
+    if (message) localFsStatus.textContent = message;
+    saveStatusEl.textContent = formatSavedLabel();
+  }
+
+  localFsConnect.addEventListener("click", async () => {
     try {
-      const rawDefs = ceParamDefs.value.trim();
-      if (rawDefs) {
-        const candidate = JSON.parse(rawDefs);
-        if (!Array.isArray(candidate)) throw new Error("paramDefs は配列にしてください");
-        parsedDefs = candidate;
-      }
+      localFsStatus.textContent = "フォルダを接続中...";
+      const res = await store.connectLocalFolder(async (af) => {
+        await audioEngine.decodeAndStore(af.id, af.data, af.name);
+      });
+      loadProjectIntoEngine(store.getActiveProject());
+      updateLocalFsUi(
+        `接続完了 (${res.folderName}): 編集内容は projects/ へリアルタイム自動保存されます`
+      );
     } catch (err) {
-      ceStatus.className = "text-[11px] font-mono text-[#B91C1C]";
-      ceStatus.textContent = `paramDefs JSONエラー: ${err.message}`;
-      return;
-    }
-
-    const nextDefaults = { ...(preset.defaults || {}) };
-    parsedDefs.forEach((d) => {
-      if (d && d.key && nextDefaults[d.key] === undefined) {
-        nextDefaults[d.key] = d.min !== undefined ? d.min : 0;
+      if (err && err.name === "AbortError") {
+        localFsStatus.textContent = "";
+      } else {
+        localFsStatus.textContent = err.message || String(err);
       }
-    });
-
-    preset.name = ceName.value.trim() || "Custom Block";
-    preset.mode = ceMode.value;
-    preset.color = ceColor.value || "#3F7D6A";
-    preset.code = codeText;
-    preset.paramDefs = parsedDefs;
-    preset.defaults = nextDefaults;
-
-    store.putPreset(preset);
-    rehydrateBlocksForPreset(preset.id);
-    renderPresetList();
-    scheduleSave();
-
-    ceStatus.className = "text-[11px] font-mono text-[#1E6E42]";
-    ceStatus.textContent = `適用完了 (${new Date().toLocaleTimeString()})`;
-  }
-
-  codeApplyBtn.addEventListener("click", applyLiveCodeEditor);
-  ceCode.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      applyLiveCodeEditor();
     }
   });
 
-  codeExportBtn.addEventListener("click", () => {
-    if (!ui.editingPresetId) return;
-    const preset = store.presets[ui.editingPresetId];
-    if (!preset) return;
-    downloadJson(`${preset.id}.json`, preset);
+  localFsDisconnect.addEventListener("click", () => {
+    store.localFs.disconnect();
+    updateLocalFsUi("フォルダ接続を解除しました（ブラウザ保存は継続）");
   });
 
-  // --- PROJECT TAB ---
   function renderProjectPanel() {
     projListEl.innerHTML = "";
     const activeId = store.activeProjectId;
@@ -1118,8 +1389,8 @@ ctx.restore();`,
       const item = document.createElement("button");
       item.type = "button";
       item.className = isCurrent
-        ? "w-full text-left px-2.5 py-2 rounded border border-[#111114] bg-[#FAFAF8] flex items-center justify-between gap-2"
-        : "w-full text-left px-2.5 py-2 rounded border border-[#E4E4E0] bg-white hover:bg-[#FAFAF8] flex items-center justify-between gap-2";
+        ? "w-full text-left px-2.5 py-1.5 rounded border border-[#111114] bg-[#FAFAF8] flex items-center justify-between gap-2"
+        : "w-full text-left px-2.5 py-1.5 rounded border border-[#E4E4E0] bg-white hover:bg-[#FAFAF8] flex items-center justify-between gap-2";
 
       const title = document.createElement("span");
       title.className = "text-xs font-mono font-bold text-[#111114] truncate";
@@ -1128,7 +1399,7 @@ ctx.restore();`,
       const meta = document.createElement("span");
       meta.className = "text-[10px] font-mono text-[#737370] shrink-0";
       const blkCount = (proj.tracks || []).reduce((s, t) => s + (t.blocks ? t.blocks.length : 0), 0);
-      meta.textContent = `${proj.bpm}BPM · ${proj.beats}b · ${blkCount}blk`;
+      meta.textContent = `${proj.bpm}BPM · ${blkCount}blk`;
 
       item.append(title, meta);
       item.addEventListener("click", async () => {
@@ -1172,7 +1443,7 @@ ctx.restore();`,
       return;
     }
     if (!window.confirm(`「${daw.title}」を削除しますか？`)) return;
-    store.deleteProject(store.activeProjectId);
+    await store.deleteProject(store.activeProjectId);
     loadProjectIntoEngine(store.getActiveProject());
     await store.persist();
   });
@@ -1191,6 +1462,7 @@ ctx.restore();`,
     renderDawRuler();
     renderDawTracks();
     renderAtFrame(ui.floatFrame);
+    resyncAudioIfPlaying();
     scheduleSave();
     renderProjectPanel();
   }
@@ -1217,110 +1489,26 @@ ctx.restore();`,
     const bundle = store.exportProjectBundle(store.activeProjectId);
     if (!bundle) return;
     downloadJson(`${store.activeProjectId}.mv.json`, bundle);
-    projIoStatus.textContent = "JSONを書き出しました";
+    projIoStatus.textContent = "プロジェクトJSONを保存しました";
   });
 
   projImportInput.addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const res = store.importBundle(parsed);
-      await store.persist();
-      if (res.kind === "project") {
-        loadProjectIntoEngine(store.getActiveProject());
-        projIoStatus.textContent = `プロジェクトを読み込みました: ${res.id}`;
-      } else {
-        renderPresetList();
-        openPresetInCodeEditor(res.id);
-        switchTab("blocks");
-        projIoStatus.textContent = `ブロックプリセットを読み込みました: ${res.id}`;
-      }
-    } catch (err) {
-      projIoStatus.textContent = `読み込みエラー: ${err.message}`;
-    } finally {
-      projImportInput.value = "";
-    }
+    await ingestDroppedFiles(e.target.files);
+    projImportInput.value = "";
   });
 
-  // --- SYNC TAB (GitHub Direct Sync) ---
-  const ghCfg = loadGitHubConfig();
-  ghOwner.value = ghCfg.owner;
-  ghRepo.value = ghCfg.repo;
-  ghBranch.value = ghCfg.branch;
-  ghToken.value = ghCfg.token;
-
-  function readGhFormConfig() {
-    return saveGitHubConfig({
-      owner: ghOwner.value,
-      repo: ghRepo.value,
-      branch: ghBranch.value,
-      token: ghToken.value,
-    });
-  }
-
-  [ghOwner, ghRepo, ghBranch, ghToken].forEach((el) => {
-    el.addEventListener("change", readGhFormConfig);
-  });
-
-  ghPushBtn.addEventListener("click", async () => {
-    const cfg = readGhFormConfig();
-    ghPushBtn.disabled = true;
-    ghStatusEl.textContent = "GitHub へ保存中...";
-    try {
-      await saveNow();
-      const res = await pushToGitHub(
-        cfg,
-        { projects: store.projects, customPresets: store.getCustomPresets() },
-        (msg) => {
-          ghStatusEl.textContent = msg;
-        }
-      );
-      ghStatusEl.textContent = `PUSH完了: 更新 ${res.updated}件 / 変更なし ${res.skipped}件 (Projects: ${res.projectCount}, Custom Blocks: ${res.blockCount})`;
-    } catch (err) {
-      ghStatusEl.textContent = `PUSHエラー: ${err.message}`;
-    } finally {
-      ghPushBtn.disabled = false;
-    }
-  });
-
-  ghPullBtn.addEventListener("click", async () => {
-    const cfg = readGhFormConfig();
-    ghPullBtn.disabled = true;
-    ghStatusEl.textContent = "GitHub から読み込み中...";
-    try {
-      const res = await pullFromGitHub(cfg);
-      for (const [id, p] of Object.entries(res.customPresets)) {
-        store.putPreset(p);
-      }
-      for (const [id, proj] of Object.entries(res.projects)) {
-        store.projects[id] = proj;
-      }
-      if (!store.projects[store.activeProjectId]) {
-        store.activeProjectId = Object.keys(store.projects)[0];
-      }
-      await store.persist();
-      loadProjectIntoEngine(store.getActiveProject());
-      ghStatusEl.textContent = `PULL完了: Projects ${res.counts.projects}件 / Custom Blocks ${res.counts.blocks}件 を同期しました`;
-    } catch (err) {
-      ghStatusEl.textContent = `PULLエラー: ${err.message}`;
-    } finally {
-      ghPullBtn.disabled = false;
-    }
-  });
-
-  // --- Touch & Pointer Scrubbing on Ruler & Lanes ---
+  // --- Touch & Pointer Scrubbing on Ruler & Empty Track Lanes ---
   function scrubFromClientX(clientX) {
     const rect = dawTimelineCol.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     ui.floatFrame = Math.round(frac * timeline.totalFrames);
     renderAtFrame(ui.floatFrame);
+    resyncAudioIfPlaying();
   }
 
   function bindScrubTarget(el, requireLane) {
     el.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("[data-block-id]") || e.target.closest("button")) return;
+      if (e.target.closest(".daw-clip") || e.target.closest("button") || e.target.closest("select")) return;
       if (requireLane && !e.target.closest("[data-track-lane]")) return;
       ui.isScrubbing = true;
       el.setPointerCapture(e.pointerId);
@@ -1340,7 +1528,7 @@ ctx.restore();`,
   bindScrubTarget(dawTimelineCol, false);
   bindScrubTarget(dawTracksEl, true);
 
-  // --- Resize ---
+  // --- Resize (PC full-viewport NLE top-left pane vs Mobile vs Fullscreen) ---
   function resize() {
     const [aw, ah] = daw.aspect.split(":").map(Number);
     const ratio = aw / ah;
@@ -1351,15 +1539,18 @@ ctx.restore();`,
       const vv = window.visualViewport;
       maxW = Math.max(240, vv ? vv.width : window.innerWidth);
       maxH = Math.max(160, vv ? vv.height : window.innerHeight);
+    } else if (window.innerWidth >= 900) {
+      const rect = stageWrap.getBoundingClientRect();
+      maxW = Math.max(240, rect.width - 12);
+      maxH = Math.max(160, rect.height - 12);
     } else {
       const rect = stageWrap.getBoundingClientRect();
-      maxW = Math.max(240, rect.width);
-      maxH = Math.min(window.innerHeight * 0.38, 380);
+      maxW = Math.max(240, rect.width - 12);
+      maxH = Math.min(window.innerHeight * 0.36, 340);
     }
 
     let cssW = maxW;
     let cssH = cssW / ratio;
-
     if (cssH > maxH) {
       cssH = maxH;
       cssW = cssH * ratio;
@@ -1399,6 +1590,11 @@ ctx.restore();`,
   function togglePlay() {
     ui.isPlaying = !ui.isPlaying;
     updatePlayButton();
+    if (ui.isPlaying) {
+      audioEngine.startFrom(daw, timeline.currentFrame * DT);
+    } else {
+      audioEngine.stopAll();
+    }
     if (ui.isFullscreen) {
       if (ui.isPlaying) scheduleFsHudHide();
       else showFsHud(false);
@@ -1443,7 +1639,6 @@ ctx.restore();`,
       fsControls.classList.remove("hidden");
       fsControls.classList.add("flex");
       showFsHud(true);
-
       if (!skipNativeApi) {
         const el = document.documentElement;
         const req = el.requestFullscreen || el.webkitRequestFullscreen;
@@ -1460,7 +1655,6 @@ ctx.restore();`,
       stageWrap.classList.remove("is-fullscreen");
       fsControls.classList.add("hidden");
       fsControls.classList.remove("flex", "fs-hidden");
-
       if (!skipNativeApi) {
         const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
         const exit = document.exitFullscreen || document.webkitExitFullscreen;
@@ -1496,6 +1690,7 @@ ctx.restore();`,
     e.stopPropagation();
     ui.floatFrame = 0;
     renderAtFrame(0);
+    resyncAudioIfPlaying();
     showFsHud(true);
   });
 
@@ -1522,11 +1717,18 @@ ctx.restore();`,
   document.addEventListener("webkitfullscreenchange", onNativeFsChange);
 
   window.addEventListener("keydown", (e) => {
+    const typing =
+      document.activeElement &&
+      ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+
     if (e.key === "Escape" && ui.isFullscreen) {
       setFullscreen(false);
-    } else if (e.code === "Space" && ui.isFullscreen) {
+    } else if (e.code === "Space" && !typing) {
       e.preventDefault();
       togglePlay();
+    } else if ((e.key === "Delete" || e.key === "Backspace") && !typing && ui.selectedBlockId) {
+      e.preventDefault();
+      deleteSelectedBlock();
     }
   });
 
@@ -1549,8 +1751,8 @@ ctx.restore();`,
       bpm: daw.bpm,
       tracks: daw.tracks.length,
       totalBlocks: daw.tracks.reduce((sum, tr) => sum + tr.blocks.length, 0),
-      presetCount: Object.keys(store.presets).length,
-      projectCount: Object.keys(store.projects).length,
+      selectedBlock: ui.selectedBlockId ? daw.findBlock(ui.selectedBlockId)?.block : null,
+      audioCount: Object.keys(store.audioMeta).length,
       webgl: stage3d.available,
     };
   };
@@ -1568,17 +1770,26 @@ ctx.restore();`,
     lastMs = now;
 
     if (!ui.manualMode && ui.isPlaying && !ui.isScrubbing) {
-      ui.floatFrame = (ui.floatFrame + dtSec * FPS) % (timeline.totalFrames + 1);
-      renderAtFrame(Math.floor(ui.floatFrame));
+      const nextFrame = ui.floatFrame + dtSec * FPS;
+      if (nextFrame > timeline.totalFrames) {
+        ui.floatFrame = nextFrame % (timeline.totalFrames + 1);
+        renderAtFrame(Math.floor(ui.floatFrame));
+        audioEngine.startFrom(daw, timeline.currentFrame * DT);
+      } else {
+        ui.floatFrame = nextFrame;
+        renderAtFrame(Math.floor(ui.floatFrame));
+      }
     }
 
     requestAnimationFrame(tick);
   }
 
+  updateLocalFsUi();
   renderDawRuler();
   renderDawTracks();
   renderInspector();
   renderPresetList();
+  renderAudioList();
   renderProjectPanel();
   updatePlayButton();
   resize();

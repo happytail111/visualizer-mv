@@ -44,9 +44,10 @@ export function createDefaultProjectData() {
           },
         ],
       },
-      { id: "tr-2", name: "02", mute: false, solo: false, blocks: [] },
-      { id: "tr-3", name: "03", mute: false, solo: false, blocks: [] },
-      { id: "tr-4", name: "04", mute: false, solo: false, blocks: [] },
+      { id: "tr-2", name: "02", kind: "visual", mute: false, solo: false, blocks: [] },
+      { id: "tr-3", name: "03", kind: "visual", mute: false, solo: false, blocks: [] },
+      { id: "tr-4", name: "04", kind: "visual", mute: false, solo: false, blocks: [] },
+      { id: "tr-a1", name: "A1", kind: "audio", mute: false, solo: false, blocks: [] },
     ],
   };
 }
@@ -62,10 +63,10 @@ export function createBlankProjectData(id, title = "NEW MV") {
     seed: Math.floor(Math.random() * 90000000) + 10000000,
     updatedAt: new Date().toISOString(),
     tracks: [
-      { id: "tr-1", name: "01", mute: false, solo: false, blocks: [] },
-      { id: "tr-2", name: "02", mute: false, solo: false, blocks: [] },
-      { id: "tr-3", name: "03", mute: false, solo: false, blocks: [] },
-      { id: "tr-4", name: "04", mute: false, solo: false, blocks: [] },
+      { id: "tr-1", name: "01", kind: "visual", mute: false, solo: false, blocks: [] },
+      { id: "tr-2", name: "02", kind: "visual", mute: false, solo: false, blocks: [] },
+      { id: "tr-3", name: "03", kind: "visual", mute: false, solo: false, blocks: [] },
+      { id: "tr-a1", name: "A1", kind: "audio", mute: false, solo: false, blocks: [] },
     ],
   };
 }

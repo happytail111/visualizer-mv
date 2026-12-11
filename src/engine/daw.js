@@ -312,20 +312,29 @@ export class DawEngine {
       tracks: this.tracks.map((tr) => ({
         id: tr.id,
         name: tr.name,
+        kind: tr.kind || "visual",
         mute: Boolean(tr.mute),
         solo: Boolean(tr.solo),
-        blocks: tr.blocks.map((b) => ({
-          id: b.id,
-          name: b.name,
-          presetId: b.presetId || null,
-          startBeat: b.startBeat,
-          durationBeats: b.durationBeats,
-          mode: b.mode,
-          sticky: Boolean(b.sticky),
-          enabled: b.enabled !== false,
-          color: b.color || "#6A6382",
-          params: b.params ? JSON.parse(JSON.stringify(b.params)) : {},
-        })),
+        blocks: tr.blocks.map((b) => {
+          const out = {
+            id: b.id,
+            name: b.name,
+            presetId: b.presetId || null,
+            startBeat: b.startBeat,
+            durationBeats: b.durationBeats,
+            mode: b.mode,
+            sticky: Boolean(b.sticky),
+            enabled: b.enabled !== false,
+            color: b.color || "#6A6382",
+            params: b.params ? JSON.parse(JSON.stringify(b.params)) : {},
+          };
+          if (b.mode === "audio") {
+            out.audioId = b.audioId || null;
+            out.fileName = b.fileName || b.name;
+            out.trimStartSec = Number(b.trimStartSec || 0);
+          }
+          return out;
+        }),
       })),
     };
   }
