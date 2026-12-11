@@ -1,9 +1,23 @@
-// 2D Perfect-Circle Thin-Film Optical Disc Block
-// Crisp geometric perfect circle filled with real-world thin-film light interference.
-// Emerges from nothingness, rotates smoothly to a stop, stays in place (`sticky: true`),
-// and lets the internal thin-film iridescence drift slowly with global time `t`.
+// 2D Perfect-Circle Grotesque Thin-Film Specimen Block
+// Crisp sterile perfect circle filled with real-world visceral, unsettling optical colors:
+// oil-slick iridescence, bruised tissue, formaldehyde serum, fine capillary membrane veins,
+// and clammy wet sheen slowly churning inside.
 
 import { constrain, easeOutExpo } from "../engine/p5lite.js";
+
+// Curated grotesque / visceral real-world optical palettes: [baseSerum, midTissue, toxicIridescence, rimShadow]
+export const GROTESQUE_PALETTES = [
+  // 0: Bruised Flesh × Bile Oil × Clotted Blood
+  ["#BFB995", "#6B2436", "#8B9B28", "#2B1018"],
+  // 1: Formaldehyde Olive × Necrotic Plum × Mold Chartreuse
+  ["#AEB09B", "#4B2B39", "#556E2A", "#1E2418"],
+  // 2: Dead Fish-Eye Silver × Toxic Petroleum Teal × Jaundice Ochre
+  ["#9BA29B", "#1F524A", "#9E8022", "#1B2524"],
+  // 3: Inflamed Raw Tissue × Gangrene Slate × Fatty Serum
+  ["#C4B589", "#86222B", "#334757", "#2A1216"],
+  // 4: Insect Carapace × Bruised Violet × Sickly Mucus
+  ["#B6B9A0", "#3F2142", "#7E8C26", "#1C1A24"],
+];
 
 const DISC_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
@@ -20,7 +34,10 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSeed;
   uniform float uEnter;
   uniform float uSpinAngle;
-  uniform float uSpectrum;
+  uniform vec3 uColBase;   // clammy serum / pale dead tissue
+  uniform vec3 uColMid;    // bruised flesh / organ plum / inflamed red
+  uniform vec3 uColToxic;  // bile yellow / petroleum teal / mold green
+  uniform vec3 uColRim;    // clotted blood / necrotic dark rim
 
   varying vec2 vUv;
 
@@ -47,8 +64,22 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
     mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
     for (int i = 0; i < 4; i++) {
       v += a * noise(p);
-      p = rot * p * 2.04 + vec2(1.7, 9.2);
+      p = rot * p * 2.05 + vec2(1.7, 9.2);
       a *= 0.5;
+    }
+    return v;
+  }
+
+  // Ridged noise for organic capillary veins / mucus membrane folds
+  float ridgeFbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.55;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+      float n = 1.0 - abs(noise(p) * 2.0 - 1.0);
+      v += a * pow(n, 3.0);
+      p = rot * p * 2.15 + vec2(3.1, 5.7);
+      a *= 0.48;
     }
     return v;
   }
@@ -59,60 +90,79 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  vec3 spectralLight(float phase) {
-    vec3 c = 0.52 + 0.44 * cos(6.28318 * (phase + vec3(0.00, 0.31, 0.62)));
-    float lum = dot(c, vec3(0.299, 0.587, 0.114));
-    return mix(vec3(lum), c, 0.78);
+  // Sickly petroleum / decaying oil-slick interference tint (low-value, off-hue, never pretty pastel)
+  vec3 oilSlick(float phase) {
+    vec3 c = vec3(0.46, 0.44, 0.34) + vec3(0.32, 0.30, 0.24) * cos(6.28318 * (phase + vec3(0.02, 0.26, 0.56)));
+    // Shift slightly toward sickly greenish-yellow & murky bruised purple
+    c *= vec3(0.96, 1.02, 0.82);
+    return clamp(c, 0.0, 1.0);
   }
 
   void main() {
     vec2 rawP = (vUv - 0.5) * 2.0;
 
-    // Perfect geometric circle (zero silhouette distortion)
+    // Sterile geometric perfect circle (clinical specimen slide contrast!)
     float radiusNorm = 0.84;
     float nr = length(rawP) / radiusNorm;
     if (nr > 1.015) discard;
 
-    // Rotate internal optical pattern during entrance, stopping cleanly at rest
     vec2 p = rot2(uSpinAngle) * (rawP / radiusNorm);
 
-    // Slow drifting thin-film micro-thickness field
+    // Slow churning biological fluid drift (double domain warp)
+    vec2 tSlow = vec2(uTime * 0.065, -uTime * 0.05);
     vec2 q = vec2(
-      fbm(p * 2.1 + vec2(uTime * 0.08, -uTime * 0.06) + uSeed),
-      fbm(p * 2.1 + vec2(-uTime * 0.05, uTime * 0.09) + uSeed + 3.7)
+      fbm(p * 2.2 + tSlow + uSeed),
+      fbm(p * 2.2 - tSlow * 0.85 + uSeed + 4.3)
     );
-    float thickness = fbm(p * 2.5 + q * 1.45 + vec2(uTime * 0.04, 0.0)) * 0.74 + nr * nr * 0.46;
+    vec2 r = vec2(
+      fbm(p * 2.6 + q * 1.9 + vec2(uTime * 0.04, 0.0) + uSeed * 1.4),
+      fbm(p * 2.6 + q * 1.9 - vec2(0.0, uTime * 0.045) + uSeed * 0.7)
+    );
 
-    // Pure thin-film light interference color on colorless milky-silver optical glass
-    vec3 filmCol = spectralLight(uSpectrum + thickness * 0.86);
-    vec3 glassBase = vec3(0.945, 0.950, 0.958);
+    float thickness = fbm(p * 2.8 + r * 1.8) * 0.76 + nr * nr * 0.44;
+    float veins = ridgeFbm(p * 3.1 + q * 1.65 - tSlow * 0.6 + uSeed * 2.1);
 
-    float wave = 0.42 + 0.58 * (sin(thickness * 8.5) * 0.5 + 0.5);
-    float iridescence = smoothstep(0.05, 0.88, nr) * wave;
-    vec3 col = mix(glassBase, filmCol, clamp(0.16 + iridescence * 0.54, 0.14, 0.68));
+    // Combine sickly serum base + bruised flesh pools + toxic bile/oil iridescence
+    float bruisePool = smoothstep(0.28, 0.76, r.x);
+    float toxicSheen = smoothstep(0.34, 0.78, sin(thickness * 8.2 + r.y * 4.5) * 0.5 + 0.5);
 
-    // Soft translucent milky-white center luminosity
-    float centerSoft = pow(1.0 - clamp(nr, 0.0, 1.0), 1.6);
-    col = mix(col, vec3(0.975, 0.980, 0.988), centerSoft * 0.28);
+    vec3 col = mix(uColBase, uColMid, bruisePool * 0.85);
+    col = mix(col, uColToxic, toxicSheen * 0.62);
 
-    // Crisp delicate optical rim refraction around the perfect circle
-    float rim = smoothstep(0.84, 0.99, nr);
-    col = mix(col, vec3(0.36, 0.39, 0.44) * 0.62 + filmCol * 0.38, rim * 0.52);
+    // Oily petroleum iridescence riding across the curved membrane folds
+    vec3 slick = oilSlick(thickness * 1.15 + r.y * 0.6 + uSeed * 0.3);
+    float slickMask = smoothstep(0.18, 0.92, nr) * (0.35 + 0.65 * toxicSheen);
+    col = mix(col, slick, slickMask * 0.46);
 
-    // Subtle diffused crescent sheen (fixed to studio light angle, independent of disc spin)
-    float crescent = smoothstep(0.50, 0.92, dot(normalize(rawP + 0.001), normalize(vec2(-0.6, 0.8))))
-                   * smoothstep(0.54, 0.86, nr) * (1.0 - smoothstep(0.90, 0.99, nr));
-    col += vec3(0.98, 0.99, 1.0) * crescent * 0.34;
+    // Fine organic capillary veins / ruptured membrane threads writhing slightly beneath the film
+    float fineVeins = smoothstep(0.46, 0.84, veins);
+    vec3 veinCol = mix(uColRim, uColMid * 0.72, 0.45);
+    col = mix(col, veinCol, fineVeins * 0.58);
 
-    // Fine photographic grain
-    float grain = (hash21(vUv * 420.0 + floor(uTime * 10.0) * 0.13) - 0.5) * 0.024;
+    // Clammy, slightly jaundiced murky-translucent center (like thick vitreous fluid / cataracted film)
+    float murkyCenter = pow(1.0 - clamp(nr, 0.0, 1.0), 1.7) * (0.32 + 0.45 * q.y);
+    vec3 clammyFluid = mix(uColBase, vec3(0.84, 0.85, 0.76), 0.55);
+    col = mix(col, clammyFluid, murkyCenter * 0.48);
+
+    // Dark congested / clotted optical refraction around the perfect-circle boundary
+    float rim = smoothstep(0.76, 0.99, nr);
+    col = mix(col, uColRim, rim * 0.74);
+
+    // Wet slimy oil-film specular crescent (slightly yellowish-clammy instead of clean white)
+    float crescent = smoothstep(0.46, 0.90, dot(normalize(rawP + 0.001), normalize(vec2(-0.58, 0.81))))
+                   * smoothstep(0.50, 0.86, nr) * (1.0 - smoothstep(0.90, 0.99, nr));
+    float wetPatch = smoothstep(0.62, 0.88, veins) * (1.0 - nr * 0.5) * 0.16;
+    col += vec3(0.90, 0.92, 0.80) * (crescent * 0.28 + wetPatch);
+
+    // Gritty photographic micro-grain (raw clinical specimen photo feel)
+    float grain = (hash21(vUv * 440.0 + floor(uTime * 10.0) * 0.13) - 0.5) * 0.042;
     col = clamp(col + grain, 0.0, 1.0);
 
-    // Crisp anti-aliased circular edge
+    // Crisp anti-aliased perfect-circle edge
     float aa = 0.014;
     float mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, nr);
     float enterAlpha = smoothstep(0.0, 0.22, uEnter);
-    float alpha = mask * enterAlpha * mix(0.60, 0.94, rim * 0.72 + iridescence * 0.32);
+    float alpha = mask * enterAlpha * mix(0.76, 0.97, rim * 0.72 + bruisePool * 0.25 + fineVeins * 0.2);
 
     gl_FragColor = vec4(col, alpha);
   }
@@ -124,18 +174,19 @@ function easeOutQuint(x) {
 }
 
 /**
- * 2D Perfect-Circle Thin-Film Disc Block.
- * - Pure circular silhouette, real-world optical thin-film iridescence
- * - Emerges from nothingness, spins smoothly to a stop, stays in place (`sticky: true`)
+ * 2D Perfect-Circle Grotesque Thin-Film Specimen Block.
  */
 export function thinFilmOrb({
   pos = [0, 0, 0],
   radius = 0.85,
-  spectrum = 0.56,
+  paletteIndex = 0,
+  colors, // optional custom [base, mid, toxic, rim]
   enterBeats = 2.8,
   spins = 1.1,
   seed = 1.73,
 } = {}) {
+  const pal = colors || GROTESQUE_PALETTES[paletteIndex % GROTESQUE_PALETTES.length];
+
   return ({ three, t, localBeat }) => {
     const planeSize = radius * 2.38;
     const mesh = three.mount("thinFilmDisc", (THREE) => {
@@ -150,7 +201,10 @@ export function thinFilmOrb({
           uSeed: { value: seed },
           uEnter: { value: 1 },
           uSpinAngle: { value: 0 },
-          uSpectrum: { value: spectrum },
+          uColBase: { value: new THREE.Color(pal[0]) },
+          uColMid: { value: new THREE.Color(pal[1]) },
+          uColToxic: { value: new THREE.Color(pal[2]) },
+          uColRim: { value: new THREE.Color(pal[3]) },
         },
       });
       return new THREE.Mesh(geo, mat);
