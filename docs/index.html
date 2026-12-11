@@ -38,21 +38,21 @@
       </section>
 
       <!-- Minimal Transport: Play/Pause + BPM + Time -->
-      <section class="rounded-md bg-white border border-[#E4E4E0] px-2.5 py-1.5 flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <button id="play-btn" type="button" class="px-4 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">PLAY</button>
+      <section class="rounded-md bg-white border border-[#E4E4E0] px-2 py-1.5 flex items-center justify-between gap-1.5">
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="play-btn" type="button" class="px-3 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">PLAY</button>
 
           <div class="flex items-center border border-[#E4E4E0] rounded overflow-hidden">
-            <span class="px-2 py-1 text-[10px] font-mono text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
-            <button id="bpm-minus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">-</button>
-            <input id="bpm-input" type="number" min="40" max="240" value="120" class="w-11 py-1 text-center text-xs font-mono tabular-nums bg-white text-[#111114] focus:outline-none" />
-            <button id="bpm-plus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">+</button>
+            <span class="px-1.5 py-1 text-[10px] font-mono text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
+            <button id="bpm-minus" type="button" class="px-1.5 py-1 text-xs font-mono hover:bg-[#F5F5F3]">-</button>
+            <input id="bpm-input" type="number" min="40" max="240" value="156" class="w-9 py-1 text-center text-xs font-mono tabular-nums bg-white text-[#111114] focus:outline-none" />
+            <button id="bpm-plus" type="button" class="px-1.5 py-1 text-xs font-mono hover:bg-[#F5F5F3]">+</button>
           </div>
 
-          <button id="param-toggle" type="button" aria-expanded="true" class="px-2.5 py-1.5 rounded text-xs font-mono font-medium border border-[#E4E4E0] bg-[#FAFAF8] text-[#111114]">PARAM</button>
+          <button id="param-toggle" type="button" aria-expanded="true" class="px-2 py-1.5 rounded text-xs font-mono font-medium border border-[#E4E4E0] bg-[#FAFAF8] text-[#111114]">PARAM</button>
         </div>
 
-        <span id="time-label" class="text-xs font-mono tabular-nums text-[#737370]">0.00s · 1.1</span>
+        <span id="time-label" class="text-[11px] font-mono tabular-nums text-[#737370] whitespace-nowrap">0.00s · 1.1.1</span>
       </section>
     </div>
   </div>

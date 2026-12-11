@@ -89,7 +89,8 @@ function initDawStudio() {
     const beatTotal = daw.secToBeat(t);
     const bar = Math.floor(beatTotal / 4) + 1;
     const beatInBar = Math.floor(beatTotal % 4) + 1;
-    timeLabel.textContent = `${t.toFixed(2)}s · ${bar}.${beatInBar}`;
+    const sixteenth = Math.floor((beatTotal % 1) * 4) + 1;
+    timeLabel.textContent = `${t.toFixed(2)}s · ${bar}.${beatInBar}.${sixteenth}`;
 
     highlightActiveClips(t);
   }
