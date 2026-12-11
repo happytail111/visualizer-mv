@@ -1,82 +1,41 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { rollup } from "rollup";
+import { nodeResolve } from "@rollup/plugin-node-resolve";
+import terser from "@rollup/plugin-terser";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
+const docsDir = path.join(rootDir, "docs");
 
-const moduleFiles = [
-  "src/config.js",
-  "src/rhythm.js",
-  "src/scenes/index.js",
-  "src/app.js",
-];
+async function build() {
+  fs.mkdirSync(docsDir, { recursive: true });
 
-function stripModuleSyntax(code) {
-  return code
-    .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
-    .replace(/^\s*export\s+(?=(const|let|var|function|class)\b)/gm, "");
+  const bundle = await rollup({
+    input: path.join(rootDir, "src/studio.js"),
+    plugins: [
+      nodeResolve({ browser: true }),
+      terser(),
+    ],
+  });
+
+  const outJs = path.join(docsDir, "app.js");
+  await bundle.write({
+    file: outJs,
+    format: "es",
+    sourcemap: false,
+  });
+  await bundle.close();
+
+  fs.copyFileSync(path.join(rootDir, "src/index.html"), path.join(docsDir, "index.html"));
+  fs.writeFileSync(path.join(docsDir, ".nojekyll"), "", "utf8");
+
+  const jsKb = (fs.statSync(outJs).size / 1024).toFixed(1);
+  console.log(`Built GitHub Pages bundle: docs/app.js (${jsKb} KB) + docs/index.html`);
 }
 
-const bundledJs = moduleFiles
-  .map((relPath) => {
-    const abs = path.join(rootDir, relPath);
-    const raw = fs.readFileSync(abs, "utf8");
-    return `// === ${relPath} ===\n${stripModuleSyntax(raw).trim()}\n`;
-  })
-  .join("\n");
-
-const templatePath = path.join(rootDir, "src/template.html");
-const template = fs.readFileSync(templatePath, "utf8");
-
-const scriptTag = `<script>\n(() => {\n"use strict";\n${bundledJs}\n})();\n</script>`;
-
-// 1. Antigravity in-chat artifact build (uses host theme variables & allowlisted gstatic Tailwind)
-const artifactHtml = template.replace("<!-- BUNDLED_SCRIPT_PLACEHOLDER -->", scriptTag);
-
-const distDir = path.join(rootDir, "dist");
-fs.mkdirSync(distDir, { recursive: true });
-const artifactOutPath = path.join(distDir, "visualizer-preview.html");
-fs.writeFileSync(artifactOutPath, artifactHtml, "utf8");
-
-// 2. Standalone Web / GitHub Pages build (crisp Swiss studio dark chrome)
-const webThemeHead = `  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0D0D0F" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    :root {
-      --background: #0D0D0F;
-      --foreground: #F2F1EC;
-      --card: #141417;
-      --border: #2A2A30;
-      --primary: #F2F1EC;
-      --primary-foreground: #0D0D0F;
-      --secondary: #202026;
-      --secondary-foreground: #DFDED8;
-      --muted-foreground: #8C8B86;
-      --chart-1: #1652F0;
-      --chart-2: #E53524;
-      --chart-3: #F0B800;
-    }
-    html, body {
-      background-color: var(--background);
-      color: var(--foreground);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      -webkit-tap-highlight-color: transparent;
-    }
-  </style>`;
-
-const webHtml = artifactHtml.replace(
-  '  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>',
-  webThemeHead
-);
-
-const docsDir = path.join(rootDir, "docs");
-fs.mkdirSync(docsDir, { recursive: true });
-const webOutPath = path.join(docsDir, "index.html");
-fs.writeFileSync(webOutPath, webHtml, "utf8");
-fs.writeFileSync(path.join(docsDir, ".nojekyll"), "", "utf8");
-
-console.log(`Built artifact preview: ${artifactOutPath} (${(artifactHtml.length / 1024).toFixed(1)} KB)`);
-console.log(`Built GitHub Pages web: ${webOutPath} (${(webHtml.length / 1024).toFixed(1)} KB)`);
+build().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

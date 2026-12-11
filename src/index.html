@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0D0D0F" />
+  <title>STUDY 00 // 3D + 2D Accumulation MV</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #0D0D0F;
+      --foreground: #F2F1EC;
+      --card: #141417;
+      --border: #2A2A30;
+      --primary: #F2F1EC;
+      --primary-foreground: #0D0D0F;
+      --secondary: #202026;
+      --secondary-foreground: #DFDED8;
+      --muted-foreground: #8C8B86;
+    }
+    html, body {
+      background-color: var(--background);
+      color: var(--foreground);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-3xl mx-auto px-3 py-3 sm:px-5 sm:py-4 space-y-3">
+    <!-- Header -->
+    <header class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+      <div class="min-w-0">
+        <h1 class="text-xs sm:text-sm font-mono font-bold tracking-wider truncate">HYBRID 3D + 2D ACCUMULATION</h1>
+        <p class="text-xs font-mono text-[var(--muted-foreground)] truncate">THREE.JS + SNAPSHOT-CACHED TIME t</p>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span id="fps-badge" class="px-2 py-0.5 rounded text-xs font-mono tabular-nums bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">60 FPS</span>
+        <button id="fs-btn" type="button" class="px-2.5 py-1 rounded text-xs font-mono font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">FULL</button>
+      </div>
+    </header>
+
+    <!-- 2-Layer Composited Stage (Layer 1: Three.js WebGL | Layer 2: 2D Accumulation & HUD) -->
+    <section id="stage-wrap" class="w-full rounded-lg bg-[var(--card)] border border-[var(--border)] p-2 flex flex-col items-center justify-center overflow-hidden">
+      <div id="stage-box" class="relative overflow-hidden border border-[var(--border)]">
+        <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
+        <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
+      </div>
+
+      <div class="w-full flex items-center justify-between gap-2 pt-2 text-xs font-mono text-[var(--muted-foreground)]">
+        <span id="time-label" class="tabular-nums truncate">t = 0.00s / 16.00s (F000)</span>
+        <span id="cache-label" class="tabular-nums shrink-0">SNAP 1 · +0f</span>
+      </div>
+    </section>
+
+    <!-- Timeline Scrubber & Frame-Exact Transport -->
+    <section class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-3 space-y-2.5">
+      <input id="seek-bar" type="range" min="0" max="960" value="0" class="w-full accent-[var(--primary)]" />
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="play-btn" type="button" class="px-3.5 py-1.5 rounded text-xs font-mono font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">PAUSE</button>
+        <button id="prev-btn" type="button" class="px-2.5 py-1.5 rounded text-xs font-mono font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">-1F</button>
+        <button id="next-btn" type="button" class="px-2.5 py-1.5 rounded text-xs font-mono font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">+1F</button>
+        <button id="reset-btn" type="button" class="px-2.5 py-1.5 rounded text-xs font-mono font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">t=0</button>
+
+        <div class="flex items-center gap-1 ml-auto">
+          <button type="button" data-speed="0.5">0.5x</button>
+          <button type="button" data-speed="1">1x</button>
+          <button type="button" data-speed="2">2x</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Layer Inspector, Theme & Aspect Controls -->
+    <section class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5">
+        <span class="text-xs font-mono text-[var(--muted-foreground)] mr-1">LAYER</span>
+        <button id="toggle-3d" type="button">3D</button>
+        <button id="toggle-acc" type="button">ACC</button>
+        <button id="toggle-hud" type="button">HUD</button>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="theme-btn" type="button" class="px-2.5 py-1 rounded text-xs font-mono font-medium border border-[var(--border)] text-[var(--foreground)]">PAPER</button>
+        <button type="button" data-aspect="16:9">16:9</button>
+        <button type="button" data-aspect="9:16">9:16</button>
+        <button type="button" data-aspect="1:1">1:1</button>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

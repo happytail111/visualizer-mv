@@ -1,11 +1,18 @@
 {
   "name": "visualizer-mv",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Code-driven audio-reactive visualizer MV studio with mobile preview export",
+  "description": "Hybrid Three.js + Canvas 2D creative coding MV engine with deterministic time t and snapshot-cached accumulation",
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "render": "node scripts/render-mp4.mjs"
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@rollup/plugin-node-resolve": "^16.1.0",
+    "@rollup/plugin-terser": "^1.1.0",
+    "rollup": "^4.70.2"
   }
 }

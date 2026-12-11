@@ -1,23 +1,22 @@
-# Visualizer MV Studio
+# HYBRID 3D + 2D ACCUMULATION MV ENGINE
 
-コードベースでオーディオリアクティブなMV（ミュージックビデオ）を制作し、スマートフォンからでも即座にプレビューできる開発環境です。
+Three.js（3D WebGL）＋ Canvas 2D（p5風の蓄積描画＆グラフィック）の2層ハイブリッド構成で、**決定論的な時間 `t` ＋ スナップショットキャッシュによる巻き戻し対応の蓄積表現**を実現するMV制作基盤です。
 
 ## 構成
 
-- `src/config.js` — タイトル・BPM・カラーパレット・字幕タイムライン
-- `src/audio.js` — Web Audio API（スマホからの音源ファイル読み込み + 内蔵デモシンセ）
-- `src/scenes/index.js` — ビジュアライザーのシーン定義（Canvas 2D / WebGL GLSLシェーダー）
-- `src/app.js` — 再生コントロール・アスペクト比切替（16:9 / 9:16 / 1:1）・オフライン書き出しフック
-- `src/template.html` — モバイル最適化UIシェル
-- `scripts/build.mjs` — 全ソースを1枚の自己完結HTML (`dist/visualizer-preview.html`) にバンドル
-- `scripts/render-mp4.mjs` — Headless Chrome (+ ffmpeg) でフレーム単位の動画書き出し
+- `src/engine/timeline.js` — 固定60fpsステップ・シード付きPRNG・1秒ごとの自動スナップショットキャッシュ（巻き戻しでもビット単位で完全再現）
+- `src/engine/p5lite.js` — p5風の軽量2D描画・数学ヘルパー（`circle`, `rect`, `line`, `triangle`, `cross`, `noise2D`, `map`, `easeOutExpo` など）
+- `src/engine/stage3d.js` — Canvas 2D とピクセル同期する Three.js 3Dステージ（正投影カメラ）
+- `src/sketch.js` — **作品の本体**（`initState` / `stepAccumulation` / `setup3D` / `render3D` / `renderOverlay`）
+- `src/studio.js` / `src/index.html` — スマホ対応タイムラインシーク・1フレーム送り・レイヤー切替UI
+- `scripts/build.mjs` — Rollup による `docs/app.js` + `docs/index.html` ビルド（GitHub Pages 公開用）
 
 ## コマンド
 
 ```bash
-# 単一HTMLプレビューをビルド
 npm run build
-
-# 連番フレーム / MP4書き出し（必要に応じて ffmpeg をインストール）
-npm run render -- --scene neonSpectrum --duration 10 --fps 30 --aspect 16:9
 ```
+
+## ライブプレビュー（GitHub Pages）
+
+https://happytail111.github.io/visualizer-mv/
