@@ -6,7 +6,7 @@ import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
 import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
 import { createProject } from "./project.js";
-import { MARBLE_MATERIAL, MARBLE_MATERIAL_DEFAULTS } from "./blocks/index.js";
+import { STUDY_VARIANTS, ACTIVE_STUDY } from "./blocks/opticalStudies.js";
 
 function initDawStudio() {
   const stageWrap = document.getElementById("stage-wrap");
@@ -405,91 +405,39 @@ function initDawStudio() {
     updatePlayButton();
   });
 
-  // --- Live Material Tuning Panel ---
-  const matToggle = document.getElementById("mat-toggle");
-  const matPanel = document.getElementById("mat-panel");
-  const matSlidersEl = document.getElementById("mat-sliders");
-  const matResetBtn = document.getElementById("mat-reset");
-  const matCopyBtn = document.getElementById("mat-copy");
+  // --- 4-Proposal Study Switcher ---
+  const studyStrip = document.getElementById("study-strip");
 
-  const MAT_SPECS = [
-    { key: "transparency", label: "透明感", min: 0.0, max: 0.9, step: 0.02 },
-    { key: "innerGlow", label: "内側発光", min: 0.0, max: 1.5, step: 0.02 },
-    { key: "cloudiness", label: "白濁", min: 0.0, max: 1.0, step: 0.02 },
-    { key: "whiteAmount", label: "白の割合", min: 0.0, max: 1.0, step: 0.02 },
-    { key: "swirlContrast", label: "模様の濃さ", min: 0.2, max: 1.5, step: 0.02 },
-    { key: "gloss", label: "艶", min: 0.0, max: 1.5, step: 0.02 },
-    { key: "distortion", label: "歪み", min: 0.0, max: 0.55, step: 0.01 },
-    { key: "flowSpeed", label: "模様速度", min: 0.0, max: 0.8, step: 0.02 },
-  ];
-
-  function renderMaterialSliders() {
-    matSlidersEl.innerHTML = "";
-    MAT_SPECS.forEach((spec) => {
-      const wrap = document.createElement("label");
-      wrap.className = "block space-y-0.5";
-
-      const head = document.createElement("div");
-      head.className = "flex items-center justify-between text-[11px] font-mono";
-
-      const name = document.createElement("span");
-      name.className = "text-[#525250]";
-      name.textContent = spec.label;
-
-      const valSpan = document.createElement("span");
-      valSpan.className = "tabular-nums text-[#111114] font-semibold";
-      valSpan.textContent = Number(MARBLE_MATERIAL[spec.key]).toFixed(2);
-
-      head.append(name, valSpan);
-
-      const input = document.createElement("input");
-      input.type = "range";
-      input.min = String(spec.min);
-      input.max = String(spec.max);
-      input.step = String(spec.step);
-      input.value = String(MARBLE_MATERIAL[spec.key]);
-      input.className = "w-full accent-[#111114]";
-      input.addEventListener("input", () => {
-        const v = Number(input.value);
-        MARBLE_MATERIAL[spec.key] = v;
-        valSpan.textContent = v.toFixed(2);
+  function renderStudyTabs() {
+    studyStrip.innerHTML = "";
+    STUDY_VARIANTS.forEach((v) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const active = ACTIVE_STUDY.variant === v.id;
+      btn.className = active
+        ? "px-2.5 py-2 rounded text-xs font-mono font-semibold bg-[#111114] text-white transition"
+        : "px-2.5 py-2 rounded text-xs font-mono font-medium bg-[#F5F5F3] text-[#525250] hover:bg-[#EAEAE6] transition";
+      btn.textContent = v.label;
+      btn.addEventListener("click", () => {
+        ACTIVE_STUDY.variant = v.id;
+        renderStudyTabs();
         renderAtFrame(Math.round(ui.floatFrame));
       });
-
-      wrap.append(head, input);
-      matSlidersEl.appendChild(wrap);
+      studyStrip.appendChild(btn);
     });
   }
 
-  matToggle.addEventListener("click", () => {
-    const hidden = matPanel.classList.toggle("hidden");
-    matToggle.setAttribute("aria-expanded", String(!hidden));
-  });
-
-  matResetBtn.addEventListener("click", () => {
-    Object.assign(MARBLE_MATERIAL, MARBLE_MATERIAL_DEFAULTS);
-    renderMaterialSliders();
-    renderAtFrame(Math.round(ui.floatFrame));
-  });
-
-  matCopyBtn.addEventListener("click", async () => {
-    const text = JSON.stringify(MARBLE_MATERIAL, null, 2);
-    try {
-      await navigator.clipboard.writeText(text);
-      matCopyBtn.textContent = "COPIED";
-      setTimeout(() => {
-        matCopyBtn.textContent = "COPY";
-      }, 1200);
-    } catch {
-      window.prompt("Material JSON:", text);
-    }
-  });
-
-  renderMaterialSliders();
+  renderStudyTabs();
 
   window.addEventListener("resize", resize);
 
-  // External verification & export hook
+  // External verification & export hooks
+  window.__SET_STUDY__ = (variantId) => {
+    ACTIVE_STUDY.variant = variantId;
+    renderStudyTabs();
+    renderAtFrame(Math.round(ui.floatFrame));
+  };
+
   window.__DAW_SEEK__ = (tSec) => {
     ui.manualMode = true;
     ui.floatFrame = Math.round(tSec * FPS);
