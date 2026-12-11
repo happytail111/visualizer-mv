@@ -143,12 +143,18 @@ const INSTANCED_DISC_VERTEX_SHADER = /* glsl */ `
   attribute float aSpectrum;
   attribute float aEnter;
   attribute float aSpinAngle;
+  attribute vec3 aColorA;
+  attribute vec3 aColorB;
+  attribute float aSpreadMul;
 
   varying vec2 vUv;
   varying float vSeed;
   varying float vSpectrum;
   varying float vEnter;
   varying float vSpinAngle;
+  varying vec3 vColorA;
+  varying vec3 vColorB;
+  varying float vSpreadMul;
 
   void main() {
     vUv = uv;
@@ -156,6 +162,9 @@ const INSTANCED_DISC_VERTEX_SHADER = /* glsl */ `
     vSpectrum = aSpectrum;
     vEnter = aEnter;
     vSpinAngle = aSpinAngle;
+    vColorA = aColorA;
+    vColorB = aColorB;
+    vSpreadMul = aSpreadMul;
     if (aEnter <= 0.0001) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
@@ -184,6 +193,9 @@ const INSTANCED_DISC_FRAGMENT_SHADER = /* glsl */ `
   varying float vSpectrum;
   varying float vEnter;
   varying float vSpinAngle;
+  varying vec3 vColorA;
+  varying vec3 vColorB;
+  varying float vSpreadMul;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -220,10 +232,22 @@ const INSTANCED_DISC_FRAGMENT_SHADER = /* glsl */ `
     return mat2(c, -s, s, c);
   }
 
-  vec3 spectralLight(float phase, float sat) {
-    vec3 c = 0.52 + 0.44 * cos(6.28318 * (phase + vec3(0.00, 0.31, 0.62)));
+  vec3 hueShift(vec3 col, float shift) {
+    float angle = shift * 6.2831853;
+    const vec3 k = vec3(0.57735, 0.57735, 0.57735);
+    float cosA = cos(angle);
+    return col * cosA + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - cosA);
+  }
+
+  vec3 applySaturation(vec3 c, float sat) {
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
-    return clamp(mix(vec3(lum), c, sat), 0.0, 1.0);
+    // Smooth curve keeps sat=2.4 vivid without clipping distinct hues into 3 RGB corners
+    float boost = sat <= 1.0 ? sat : 1.0 + (sat - 1.0) * 0.42;
+    return clamp(mix(vec3(lum), c, boost), 0.0, 1.0);
+  }
+
+  vec3 spectralAccent(float phase) {
+    return 0.52 + 0.44 * cos(6.28318 * (phase + vec3(0.00, 0.31, 0.62)));
   }
 
   void main() {
@@ -242,19 +266,29 @@ const INSTANCED_DISC_FRAGMENT_SHADER = /* glsl */ `
     );
     float thickness = fbm(p * 2.5 + q * 1.45 + vec2(uFlowTime * 0.5, 0.0)) * 0.74 + nr * nr * 0.46;
 
-    vec3 filmCol = spectralLight(vSpectrum + uSpectrumShift + thickness * uSpectrumSpread, uSaturation);
+    // Rich per-orb optical two-tone blend + subtle thin-film spectral interference
+    float bandMix = 0.5 + 0.5 * sin(6.28318 * (thickness * uSpectrumSpread * vSpreadMul + vSpectrum));
+    float swirlMix = smoothstep(0.18, 0.82, bandMix);
+    vec3 baseFilm = mix(vColorA, vColorB, swirlMix);
+    vec3 accent = spectralAccent(vSpectrum + thickness * uSpectrumSpread * 0.85);
+    vec3 filmCol = mix(baseFilm, accent, 0.18);
+    filmCol = hueShift(filmCol, uSpectrumShift);
+    filmCol = applySaturation(filmCol, uSaturation);
+
     vec3 glassBase = vec3(0.945, 0.950, 0.958);
 
     float wave = 0.42 + 0.58 * (sin(thickness * 8.5) * 0.5 + 0.5);
     float iridescence = smoothstep(0.05, 0.88, nr) * wave;
-    float colorMix = clamp(0.16 * min(1.0, uColorStrength) + iridescence * uColorStrength, 0.0, 1.0);
+    float colorMix = clamp(0.18 * min(1.0, uColorStrength) + iridescence * uColorStrength, 0.0, 1.0);
     vec3 col = mix(glassBase, filmCol, colorMix);
 
+    // Subtle tinted milky-white core so each orb's color temperature carries into its glow
     float centerSoft = pow(1.0 - clamp(nr, 0.0, 1.0), 1.6);
-    col = mix(col, vec3(0.975, 0.980, 0.988), clamp(centerSoft * uCenterWhite, 0.0, 1.0));
+    vec3 coreWhite = mix(vec3(0.975, 0.980, 0.988), mix(vColorA, vec3(1.0), 0.72), 0.32);
+    col = mix(col, coreWhite, clamp(centerSoft * uCenterWhite, 0.0, 1.0));
 
     float rim = smoothstep(0.84, 0.99, nr);
-    col = mix(col, vec3(0.36, 0.39, 0.44) * 0.62 + filmCol * 0.38, clamp(rim * uRimStrength, 0.0, 1.0));
+    col = mix(col, vec3(0.36, 0.39, 0.44) * 0.52 + filmCol * 0.48, clamp(rim * uRimStrength, 0.0, 1.0));
 
     float crescent = smoothstep(0.50, 0.92, dot(normalize(rawP + 0.001), normalize(vec2(-0.6, 0.8))))
                    * smoothstep(0.54, 0.86, nr) * (1.0 - smoothstep(0.90, 0.99, nr));
@@ -549,6 +583,76 @@ export function thinFilmOrb({
   };
 }
 
+const ORB_COLOR_PAIRS = [
+  [[0.10, 0.36, 0.98], [0.18, 0.92, 0.96]], // Cobalt + Electric Cyan
+  [[0.96, 0.14, 0.24], [1.00, 0.78, 0.14]], // Crimson + Solar Gold
+  [[0.06, 0.76, 0.42], [0.76, 0.98, 0.16]], // Emerald + Acid Chartreuse
+  [[0.98, 0.14, 0.76], [0.46, 0.18, 0.98]], // Hot Magenta + Ultraviolet
+  [[1.00, 0.48, 0.10], [1.00, 0.62, 0.84]], // Tangerine + Sakura Pink
+  [[0.68, 0.84, 0.98], [0.54, 0.56, 0.98]], // Arctic Ice + Periwinkle
+  [[0.98, 0.92, 0.18], [0.10, 0.86, 0.84]], // Canary Yellow + Turquoise
+  [[0.84, 0.08, 0.32], [0.24, 0.16, 0.86]], // Blood Ruby + Deep Indigo
+  [[0.34, 0.96, 0.78], [0.80, 0.56, 0.98]], // Seafoam Mint + Lilac
+  [[0.98, 0.30, 0.22], [0.06, 0.66, 0.72]], // Vermilion + Deep Teal
+  [[0.52, 0.16, 0.98], [0.64, 0.98, 0.22]], // Electric Violet + Neon Lime
+  [[0.98, 0.70, 0.18], [0.98, 0.44, 0.58]], // Amber Honey + Rose Coral
+  [[0.12, 0.30, 0.96], [1.00, 0.64, 0.12]], // Sapphire + Marigold
+  [[0.98, 0.40, 0.86], [0.14, 0.94, 0.92]], // Orchid Pink + Aqua
+  [[0.86, 0.96, 0.18], [0.76, 0.14, 0.68]], // Chartreuse + Plum Magenta
+  [[0.38, 0.86, 1.00], [0.98, 0.68, 0.60]], // Glacier Blue + Rose Gold
+  [[1.00, 0.32, 0.48], [0.30, 0.24, 0.98]], // Neon Coral + Cobalt Violet
+  [[0.12, 0.82, 0.54], [1.00, 0.66, 0.44]], // Jade Green + Apricot
+  [[0.44, 0.12, 0.88], [1.00, 0.84, 0.24]], // Royal Purple + Gold
+  [[0.96, 0.16, 0.36], [0.36, 0.98, 0.74]], // Ruby Red + Ice Mint
+  [[0.18, 0.68, 1.00], [1.00, 0.46, 0.18]], // Cerulean + Tangerine
+  [[0.98, 0.12, 0.62], [0.08, 0.80, 0.62]], // Fuchsia + Emerald Teal
+  [[0.96, 0.86, 0.62], [0.46, 0.44, 0.98]], // Champagne + Iris Blue
+  [[0.56, 0.98, 0.18], [0.92, 0.14, 0.72]], // Acid Lime + Deep Magenta
+];
+
+function buildColorAssignment(maxCount, seed) {
+  const rng = makePrng(seed + 77.7);
+  const colorsA = new Float32Array(maxCount * 3);
+  const colorsB = new Float32Array(maxCount * 3);
+  const spreadMuls = new Float32Array(maxCount);
+
+  // Fisher-Yates shuffled bags so every 24 consecutive orbs visit all 24 distinct palettes
+  let bag = [];
+  const nextPaletteIdx = () => {
+    if (bag.length === 0) {
+      bag = Array.from({ length: ORB_COLOR_PAIRS.length }, (_, k) => k);
+      for (let k = bag.length - 1; k > 0; k--) {
+        const j = Math.floor(rng() * (k + 1));
+        const tmp = bag[k];
+        bag[k] = bag[j];
+        bag[j] = tmp;
+      }
+    }
+    return bag.pop();
+  };
+
+  for (let i = 0; i < maxCount; i++) {
+    const pair = ORB_COLOR_PAIRS[nextPaletteIdx()];
+    const swap = rng() < 0.5;
+    const cA = swap ? pair[1] : pair[0];
+    const cB = swap ? pair[0] : pair[1];
+    const jA = (rng() - 0.5) * 0.10;
+    const jB = (rng() - 0.5) * 0.10;
+
+    colorsA[i * 3 + 0] = constrain(cA[0] + jA, 0, 1);
+    colorsA[i * 3 + 1] = constrain(cA[1] - jA * 0.6, 0, 1);
+    colorsA[i * 3 + 2] = constrain(cA[2] + jA * 0.8, 0, 1);
+
+    colorsB[i * 3 + 0] = constrain(cB[0] + jB, 0, 1);
+    colorsB[i * 3 + 1] = constrain(cB[1] + jB * 0.7, 0, 1);
+    colorsB[i * 3 + 2] = constrain(cB[2] - jB * 0.5, 0, 1);
+
+    spreadMuls[i] = 0.68 + rng() * 0.68;
+  }
+
+  return { colorsA, colorsB, spreadMuls };
+}
+
 /**
  * Spawns one thin-film optical orb every `stepBeats` (default 0.25 = 1/16 note).
  * Supports `layout: "squareSpiral"` (square-grid spiral from center), `"spiral"`, and `"scatter"`.
@@ -557,8 +661,8 @@ export function thinFilmOrb({
 export function thinFilmSequence({
   layout = "squareSpiral",
   stepBeats = 0.25,
-  radius = 0.275,
-  spacing = 0.665,
+  radius = 0.52,
+  spacing = 1.18,
   startAngle = 0,
   clockwise = true,
   centerOffsetX = 0.5,
@@ -600,6 +704,7 @@ export function thinFilmSequence({
           seed,
         });
 
+  const { colorsA, colorsB, spreadMuls } = buildColorAssignment(maxCount, seed);
   const dummyPos = new Float32Array(3);
 
   return ({ three, t, beat, startBeat, durationBeats }) => {
@@ -627,6 +732,9 @@ export function thinFilmSequence({
       geo.setAttribute("aSpectrum", new THREE.InstancedBufferAttribute(spectrums, 1));
       geo.setAttribute("aEnter", enterAttr);
       geo.setAttribute("aSpinAngle", spinAttr);
+      geo.setAttribute("aColorA", new THREE.InstancedBufferAttribute(colorsA, 3));
+      geo.setAttribute("aColorB", new THREE.InstancedBufferAttribute(colorsB, 3));
+      geo.setAttribute("aSpreadMul", new THREE.InstancedBufferAttribute(spreadMuls, 1));
 
       const mat = new THREE.ShaderMaterial({
         vertexShader: INSTANCED_DISC_VERTEX_SHADER,

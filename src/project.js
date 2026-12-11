@@ -28,8 +28,8 @@ export function createProject() {
             fn: thinFilmSequence({
               layout: "squareSpiral",
               stepBeats: 0.25,
-              radius: 0.275,
-              spacing: 0.665,
+              radius: 0.52,
+              spacing: 1.18,
               enterBeats: 0.9,
               clockwise: true,
               seed: 156.16,
