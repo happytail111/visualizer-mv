@@ -35,6 +35,15 @@ async function build() {
       path.join(docsDir, "manifest.webmanifest")
     );
   }
+  if (fs.existsSync(path.join(rootDir, "src/sw.js"))) {
+    fs.copyFileSync(path.join(rootDir, "src/sw.js"), path.join(docsDir, "sw.js"));
+  }
+  const iconsSrc = path.join(rootDir, "src/icons");
+  const iconsDst = path.join(docsDir, "icons");
+  if (fs.existsSync(iconsSrc)) {
+    fs.rmSync(iconsDst, { recursive: true, force: true });
+    fs.cpSync(iconsSrc, iconsDst, { recursive: true });
+  }
   fs.writeFileSync(path.join(docsDir, ".nojekyll"), "", "utf8");
 
   const dataSrc = path.join(rootDir, "data");

@@ -8,6 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#F5F5F3" />
   <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>Visualizer Tool</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
@@ -589,6 +591,7 @@
                 JSON読込
                 <input id="proj-import-input" type="file" accept=".json,application/json" class="hidden" />
               </label>
+              <button id="pwa-install-btn" type="button" class="hidden px-2.5 py-1.5 rounded text-xs font-medium bg-[#2563EB] text-white">アプリとしてインストール</button>
             </div>
             <div id="proj-io-status" class="text-[11px] text-[#737370]"></div>
           </div>

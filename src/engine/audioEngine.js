@@ -38,7 +38,7 @@ export class AudioEngine {
     // decodeAudioData detaches the passed ArrayBuffer in some browsers, so slice a copy
     const copy = arrayBuffer.slice(0);
     const buffer = await ctx.decodeAudioData(copy);
-    const peaks = computePeaks(buffer, 220);
+    const peaks = computePeaks(buffer, 1200);
     const entry = {
       id: audioId,
       name,

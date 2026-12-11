@@ -1452,8 +1452,12 @@ async function initDawStudio() {
           const entry = audioEngine.getMeta(blk.audioId);
           if (entry) {
             const wfCanvas = document.createElement("canvas");
-            wfCanvas.width = 280;
-            wfCanvas.height = 38;
+            const approxPx = Math.max(
+              240,
+              Math.min(1600, Math.round((widthPct / 100) * getTimelineViewportWidth() * ui.zoom))
+            );
+            wfCanvas.width = approxPx;
+            wfCanvas.height = 42;
             wfCanvas.className = "absolute inset-0 w-full h-full pointer-events-none opacity-85";
             drawClipWaveform(wfCanvas, entry, Number(blk.trimStartSec || 0), durationSec);
             clip.appendChild(wfCanvas);
@@ -2711,6 +2715,28 @@ async function initDawStudio() {
     }
 
     requestAnimationFrame(tick);
+  }
+
+  // --- PWA Service Worker & Install Prompt ---
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
+  let deferredInstallPrompt = null;
+  const pwaInstallBtn = document.getElementById("pwa-install-btn");
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (pwaInstallBtn) pwaInstallBtn.classList.remove("hidden");
+  });
+  if (pwaInstallBtn) {
+    pwaInstallBtn.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice.catch(() => {});
+      deferredInstallPrompt = null;
+      pwaInstallBtn.classList.add("hidden");
+    });
   }
 
   updateLocalFsUi();
