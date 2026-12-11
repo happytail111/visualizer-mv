@@ -23,17 +23,71 @@
     input[type="number"] {
       -moz-appearance: textfield;
     }
+    body.fs-active {
+      overflow: hidden;
+      background-color: #000000;
+    }
+    body.fs-active #sticky-header {
+      position: static;
+      z-index: auto;
+    }
+    #stage-wrap.is-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      width: 100vw;
+      height: 100dvh;
+      margin: 0;
+      padding: 0;
+      background-color: #000000;
+    }
+    #stage-wrap.is-fullscreen #stage-box {
+      border-color: transparent;
+    }
+    #stage-wrap.is-fullscreen #fs-btn {
+      display: none;
+    }
+    #fs-controls {
+      transition: opacity 220ms ease;
+    }
+    #fs-controls.fs-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body class="bg-[#F5F5F3] text-[#111114] antialiased m-0 p-0">
   <!-- Sticky Top Preview + Transport (always visible while scrolling parameters) -->
-  <div class="sticky top-0 z-20 bg-[#F5F5F3]/95 backdrop-blur-xs border-b border-[#E4E4E0]">
+  <div id="sticky-header" class="sticky top-0 z-20 bg-[#F5F5F3] border-b border-[#E4E4E0]">
     <div class="max-w-4xl mx-auto px-2.5 pt-2.5 pb-2 sm:px-4 sm:pt-3 space-y-2">
-      <!-- Pure White 2-Layer Preview Canvas -->
+      <!-- 2-Layer Preview Canvas -->
       <section id="stage-wrap" class="w-full flex items-center justify-center">
         <div id="stage-box" class="relative overflow-hidden bg-black border border-[#E4E4E0]">
           <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
           <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
+          <button
+            id="fs-btn"
+            type="button"
+            aria-label="全画面表示"
+            title="全画面表示"
+            class="absolute right-2 bottom-2 z-10 w-8 h-8 rounded bg-black/55 hover:bg-black/80 border border-white/20 text-white/90 flex items-center justify-center cursor-pointer"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Minimal Fullscreen Floating Controls (shown only in fullscreen, auto-hides while playing) -->
+        <div id="fs-controls" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] items-center gap-2 px-3 py-1.5 rounded-full bg-black/70 border border-white/20 text-white backdrop-blur-sm">
+          <button id="fs-play-btn" type="button" class="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-white text-[#111114]">PLAY</button>
+          <button id="fs-reset-btn" type="button" aria-label="最初から" title="最初から" class="px-2 py-1 rounded-full text-xs font-mono text-white/85 hover:text-white hover:bg-white/10">↺</button>
+          <span id="fs-time-label" class="text-[11px] font-mono tabular-nums text-white/80 whitespace-nowrap px-1">0.00s · 1.1.1</span>
+          <button id="fs-exit-btn" type="button" aria-label="全画面を終了" title="全画面を終了" class="w-7 h-7 rounded-full text-white/90 hover:bg-white/15 flex items-center justify-center">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10H13.5M2.5 10H6V13.5" />
+            </svg>
+          </button>
         </div>
       </section>
 

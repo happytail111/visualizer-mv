@@ -21,6 +21,13 @@ function initDawStudio() {
   const bpmPlus = document.getElementById("bpm-plus");
   const timeLabel = document.getElementById("time-label");
 
+  const fsBtn = document.getElementById("fs-btn");
+  const fsControls = document.getElementById("fs-controls");
+  const fsPlayBtn = document.getElementById("fs-play-btn");
+  const fsResetBtn = document.getElementById("fs-reset-btn");
+  const fsTimeLabel = document.getElementById("fs-time-label");
+  const fsExitBtn = document.getElementById("fs-exit-btn");
+
   const dawRuler = document.getElementById("daw-ruler");
   const dawTracksEl = document.getElementById("daw-tracks");
   const dawPlayhead = document.getElementById("daw-playhead");
@@ -41,6 +48,8 @@ function initDawStudio() {
 
   const ui = {
     isPlaying: false, // Opens cleanly paused at t=0.00s like a fresh DAW project
+    isFullscreen: false,
+    fsHudTimer: null,
     selectedBlockId: null,
     isScrubbing: false,
     cssW: 360,
@@ -90,7 +99,9 @@ function initDawStudio() {
     const bar = Math.floor(beatTotal / 4) + 1;
     const beatInBar = Math.floor(beatTotal % 4) + 1;
     const sixteenth = Math.floor((beatTotal % 1) * 4) + 1;
-    timeLabel.textContent = `${t.toFixed(2)}s · ${bar}.${beatInBar}.${sixteenth}`;
+    const labelStr = `${t.toFixed(2)}s · ${bar}.${beatInBar}.${sixteenth}`;
+    timeLabel.textContent = labelStr;
+    if (fsTimeLabel) fsTimeLabel.textContent = labelStr;
 
     highlightActiveClips(t);
   }
@@ -358,14 +369,23 @@ function initDawStudio() {
 
   // --- Resize (uses project.aspect from src/project.js) ---
   function resize() {
-    const rect = stageWrap.getBoundingClientRect();
-    const maxW = Math.max(240, rect.width);
     const [aw, ah] = daw.aspect.split(":").map(Number);
     const ratio = aw / ah;
 
+    let maxW;
+    let maxH;
+    if (ui.isFullscreen) {
+      const vv = window.visualViewport;
+      maxW = Math.max(240, vv ? vv.width : window.innerWidth);
+      maxH = Math.max(160, vv ? vv.height : window.innerHeight);
+    } else {
+      const rect = stageWrap.getBoundingClientRect();
+      maxW = Math.max(240, rect.width);
+      maxH = Math.min(window.innerHeight * 0.38, 380);
+    }
+
     let cssW = maxW;
     let cssH = cssW / ratio;
-    const maxH = Math.min(window.innerHeight * 0.38, 380);
 
     if (cssH > maxH) {
       cssH = maxH;
@@ -398,13 +418,162 @@ function initDawStudio() {
   }
 
   function updatePlayButton() {
-    playBtn.textContent = ui.isPlaying ? "PAUSE" : "PLAY";
+    const label = ui.isPlaying ? "PAUSE" : "PLAY";
+    playBtn.textContent = label;
+    if (fsPlayBtn) fsPlayBtn.textContent = label;
   }
 
-  playBtn.addEventListener("click", () => {
+  function togglePlay() {
     ui.isPlaying = !ui.isPlaying;
     updatePlayButton();
+    if (ui.isFullscreen) {
+      if (ui.isPlaying) {
+        scheduleFsHudHide();
+      } else {
+        showFsHud(false);
+      }
+    }
+  }
+
+  playBtn.addEventListener("click", togglePlay);
+
+  // --- Fullscreen Mode (hybrid viewport overlay + native Fullscreen API for iOS/Android/Desktop) ---
+  function clearFsHudTimer() {
+    if (ui.fsHudTimer) {
+      clearTimeout(ui.fsHudTimer);
+      ui.fsHudTimer = null;
+    }
+  }
+
+  function scheduleFsHudHide() {
+    clearFsHudTimer();
+    if (!ui.isFullscreen || !ui.isPlaying) return;
+    ui.fsHudTimer = setTimeout(() => {
+      if (ui.isFullscreen && ui.isPlaying) {
+        fsControls.classList.add("fs-hidden");
+      }
+    }, 2400);
+  }
+
+  function showFsHud(autoHide = true) {
+    if (!ui.isFullscreen) return;
+    fsControls.classList.remove("fs-hidden");
+    if (autoHide && ui.isPlaying) {
+      scheduleFsHudHide();
+    } else {
+      clearFsHudTimer();
+    }
+  }
+
+  function setFullscreen(next, { skipNativeApi = false } = {}) {
+    const want = Boolean(next);
+    if (ui.isFullscreen === want) return;
+    ui.isFullscreen = want;
+
+    if (want) {
+      document.body.classList.add("fs-active");
+      stageWrap.classList.add("is-fullscreen");
+      fsControls.classList.remove("hidden");
+      fsControls.classList.add("flex");
+      showFsHud(true);
+
+      if (!skipNativeApi) {
+        const el = document.documentElement;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        if (typeof req === "function") {
+          try {
+            const p = req.call(el);
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch {}
+        }
+      }
+    } else {
+      clearFsHudTimer();
+      document.body.classList.remove("fs-active");
+      stageWrap.classList.remove("is-fullscreen");
+      fsControls.classList.add("hidden");
+      fsControls.classList.remove("flex", "fs-hidden");
+
+      if (!skipNativeApi) {
+        const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (fsEl && typeof exit === "function") {
+          try {
+            const p = exit.call(document);
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch {}
+        }
+      }
+    }
+
+    resize();
+    requestAnimationFrame(resize);
+  }
+
+  fsBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setFullscreen(true);
   });
+
+  fsExitBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setFullscreen(false);
+  });
+
+  fsPlayBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePlay();
+  });
+
+  fsResetBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    ui.floatFrame = 0;
+    renderAtFrame(0);
+    showFsHud(true);
+  });
+
+  stageWrap.addEventListener("click", (e) => {
+    if (!ui.isFullscreen) return;
+    if (e.target.closest("#fs-controls")) return;
+    if (fsControls.classList.contains("fs-hidden")) {
+      showFsHud(true);
+    } else if (ui.isPlaying) {
+      clearFsHudTimer();
+      fsControls.classList.add("fs-hidden");
+    }
+  });
+
+  const onNativeFsChange = () => {
+    const nativeActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!nativeActive && ui.isFullscreen) {
+      setFullscreen(false, { skipNativeApi: true });
+    } else if (nativeActive) {
+      resize();
+    }
+  };
+  document.addEventListener("fullscreenchange", onNativeFsChange);
+  document.addEventListener("webkitfullscreenchange", onNativeFsChange);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && ui.isFullscreen) {
+      setFullscreen(false);
+    } else if (e.code === "Space" && ui.isFullscreen) {
+      e.preventDefault();
+      togglePlay();
+    }
+  });
+
+  window.addEventListener("orientationchange", () => setTimeout(resize, 120));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (ui.isFullscreen) resize();
+    });
+  }
+
+  window.__DAW_SET_FULLSCREEN__ = (want) => {
+    setFullscreen(want, { skipNativeApi: true });
+    return { isFullscreen: ui.isFullscreen, cssW: ui.cssW, cssH: ui.cssH };
+  };
 
   // --- Live Parameter Tuning Panel ---
   const paramToggle = document.getElementById("param-toggle");
