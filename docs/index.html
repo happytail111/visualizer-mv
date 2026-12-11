@@ -26,32 +26,38 @@
   </style>
 </head>
 <body class="bg-[#F5F5F3] text-[#111114] antialiased m-0 p-0">
-  <div class="max-w-4xl mx-auto px-2.5 py-3 sm:px-4 sm:py-4 space-y-2.5">
-    <!-- Pure White 2-Layer Preview Canvas -->
-    <section id="stage-wrap" class="w-full flex items-center justify-center">
-      <div id="stage-box" class="relative overflow-hidden bg-white border border-[#E4E4E0]">
-        <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
-        <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
-      </div>
-    </section>
+  <!-- Sticky Top Preview + Transport (always visible while scrolling parameters) -->
+  <div class="sticky top-0 z-20 bg-[#F5F5F3]/95 backdrop-blur-xs border-b border-[#E4E4E0]">
+    <div class="max-w-4xl mx-auto px-2.5 pt-2.5 pb-2 sm:px-4 sm:pt-3 space-y-2">
+      <!-- Pure White 2-Layer Preview Canvas -->
+      <section id="stage-wrap" class="w-full flex items-center justify-center">
+        <div id="stage-box" class="relative overflow-hidden bg-white border border-[#E4E4E0]">
+          <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
+          <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
+        </div>
+      </section>
 
-    <!-- Minimal Transport: Play/Pause + BPM + Time -->
-    <section class="rounded-md bg-white border border-[#E4E4E0] px-2.5 py-2 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
-        <button id="play-btn" type="button" class="px-4 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">PLAY</button>
+      <!-- Minimal Transport: Play/Pause + BPM + Time -->
+      <section class="rounded-md bg-white border border-[#E4E4E0] px-2.5 py-1.5 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button id="play-btn" type="button" class="px-4 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">PLAY</button>
 
-        <div class="flex items-center border border-[#E4E4E0] rounded overflow-hidden">
-          <span class="px-2 py-1 text-[10px] font-mono text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
-          <button id="bpm-minus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">-</button>
-          <input id="bpm-input" type="number" min="40" max="240" value="120" class="w-11 py-1 text-center text-xs font-mono tabular-nums bg-white text-[#111114] focus:outline-none" />
-          <button id="bpm-plus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">+</button>
+          <div class="flex items-center border border-[#E4E4E0] rounded overflow-hidden">
+            <span class="px-2 py-1 text-[10px] font-mono text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
+            <button id="bpm-minus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">-</button>
+            <input id="bpm-input" type="number" min="40" max="240" value="120" class="w-11 py-1 text-center text-xs font-mono tabular-nums bg-white text-[#111114] focus:outline-none" />
+            <button id="bpm-plus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">+</button>
+          </div>
+
+          <button id="param-toggle" type="button" aria-expanded="true" class="px-2.5 py-1.5 rounded text-xs font-mono font-medium border border-[#E4E4E0] bg-[#FAFAF8] text-[#111114]">PARAM</button>
         </div>
 
-        <button id="param-toggle" type="button" aria-expanded="true" class="px-2.5 py-1.5 rounded text-xs font-mono font-medium border border-[#E4E4E0] bg-[#FAFAF8] text-[#111114]">PARAM</button>
-      </div>
+        <span id="time-label" class="text-xs font-mono tabular-nums text-[#737370]">0.00s · 1.1</span>
+      </section>
+    </div>
+  </div>
 
-      <span id="time-label" class="text-xs font-mono tabular-nums text-[#737370]">0.00s · 1.1</span>
-    </section>
+  <div class="max-w-4xl mx-auto px-2.5 py-2.5 sm:px-4 sm:py-3 space-y-2.5">
 
     <!-- DAW Multi-Track Timeline -->
     <section class="rounded-md bg-white border border-[#E4E4E0] overflow-hidden">

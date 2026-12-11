@@ -1,19 +1,19 @@
-// 2D Perfect-Circle Thin-Film Optical Disc Block (restored from d2b416d + live parameter tuning)
-// Defaults reproduce the exact d2b416d look; every optical parameter is tunable live from the UI.
+// 2D Perfect-Circle Thin-Film Optical Disc Block
+// Locked to user's latest tuned defaults with wide headroom for extreme parameter exploration.
 
 import { constrain, easeOutExpo } from "../engine/p5lite.js";
 
 export const THIN_FILM_PARAMS = {
-  saturation: 0.78,      // 0.00 .. 1.80
-  spectrumShift: 0.0,    // 0.00 .. 1.00
-  spectrumSpread: 0.86,  // 0.20 .. 2.20
-  colorStrength: 0.54,   // 0.10 .. 1.20
-  centerWhite: 0.28,     // 0.00 .. 0.90
-  rimStrength: 0.52,     // 0.00 .. 1.00
-  sheen: 0.34,           // 0.00 .. 1.00
-  transparency: 0.40,    // 0.00 .. 0.85 (0.40 => base alpha 0.60, exact d2b416d)
-  grain: 0.024,          // 0.000 .. 0.080
-  flowSpeed: 0.08,       // 0.00 .. 0.80
+  saturation: 1.8,      // 0.00 .. 4.00
+  spectrumShift: 0.01,  // -1.00 .. 1.00
+  spectrumSpread: 0.9,  // 0.00 .. 5.00
+  colorStrength: 1.02,  // 0.00 .. 2.50
+  centerWhite: 0.9,     // 0.00 .. 2.50
+  rimStrength: 0.52,    // 0.00 .. 2.00
+  sheen: 0.78,          // 0.00 .. 2.50
+  transparency: 0.42,   // 0.00 .. 1.00
+  grain: 0.0,           // 0.000 .. 0.150
+  flowSpeed: 0.8,       // 0.00 .. 3.00
 };
 
 export const THIN_FILM_DEFAULTS = { ...THIN_FILM_PARAMS };
@@ -91,38 +91,35 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec2 rawP = (vUv - 0.5) * 2.0;
 
-    // Perfect geometric circle (zero silhouette distortion)
     float radiusNorm = 0.84;
     float nr = length(rawP) / radiusNorm;
     if (nr > 1.015) discard;
 
-    // Rotate internal optical pattern during entrance, stopping cleanly at rest
     vec2 p = rot2(uSpinAngle) * (rawP / radiusNorm);
 
-    // Slow drifting thin-film micro-thickness field (uFlowTime = t * flowSpeed; default 0.08 matches d2b416d)
     vec2 q = vec2(
       fbm(p * 2.1 + vec2(uFlowTime, -uFlowTime * 0.75) + uSeed),
       fbm(p * 2.1 + vec2(-uFlowTime * 0.625, uFlowTime * 1.125) + uSeed + 3.7)
     );
     float thickness = fbm(p * 2.5 + q * 1.45 + vec2(uFlowTime * 0.5, 0.0)) * 0.74 + nr * nr * 0.46;
 
-    // Pure thin-film light interference color on colorless milky-silver optical glass
     vec3 filmCol = spectralLight(uSpectrum + uSpectrumShift + thickness * uSpectrumSpread, uSaturation);
     vec3 glassBase = vec3(0.945, 0.950, 0.958);
 
     float wave = 0.42 + 0.58 * (sin(thickness * 8.5) * 0.5 + 0.5);
     float iridescence = smoothstep(0.05, 0.88, nr) * wave;
-    vec3 col = mix(glassBase, filmCol, clamp(0.16 + iridescence * uColorStrength, 0.08, 0.95));
+    float colorMix = clamp(0.16 * min(1.0, uColorStrength) + iridescence * uColorStrength, 0.0, 1.0);
+    vec3 col = mix(glassBase, filmCol, colorMix);
 
-    // Soft translucent milky-white center luminosity
+    // Center milky-white luminosity (wide headroom above 1.0 expands bright core outward)
     float centerSoft = pow(1.0 - clamp(nr, 0.0, 1.0), 1.6);
-    col = mix(col, vec3(0.975, 0.980, 0.988), centerSoft * uCenterWhite);
+    col = mix(col, vec3(0.975, 0.980, 0.988), clamp(centerSoft * uCenterWhite, 0.0, 1.0));
 
-    // Crisp delicate optical rim refraction around the perfect circle
+    // Optical rim refraction around the perfect circle
     float rim = smoothstep(0.84, 0.99, nr);
-    col = mix(col, vec3(0.36, 0.39, 0.44) * 0.62 + filmCol * 0.38, rim * uRimStrength);
+    col = mix(col, vec3(0.36, 0.39, 0.44) * 0.62 + filmCol * 0.38, clamp(rim * uRimStrength, 0.0, 1.0));
 
-    // Subtle diffused crescent sheen (fixed to studio light angle, independent of disc spin)
+    // Diffused crescent sheen
     float crescent = smoothstep(0.50, 0.92, dot(normalize(rawP + 0.001), normalize(vec2(-0.6, 0.8))))
                    * smoothstep(0.54, 0.86, nr) * (1.0 - smoothstep(0.90, 0.99, nr));
     col += vec3(0.98, 0.99, 1.0) * crescent * uSheen;
@@ -131,12 +128,11 @@ const DISC_FRAGMENT_SHADER = /* glsl */ `
     float grain = (hash21(vUv * 420.0 + floor(uTime * 10.0) * 0.13) - 0.5) * uGrain;
     col = clamp(col + grain, 0.0, 1.0);
 
-    // Crisp anti-aliased circular edge
     float aa = 0.014;
     float mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, nr);
     float enterAlpha = smoothstep(0.0, 0.22, uEnter);
-    float baseAlpha = clamp(1.0 - uTransparency, 0.12, 1.0);
-    float alpha = mask * enterAlpha * mix(baseAlpha, 0.96, clamp(rim * 0.72 + iridescence * 0.32, 0.0, 1.0));
+    float baseAlpha = clamp(1.0 - uTransparency, 0.02, 1.0);
+    float alpha = mask * enterAlpha * mix(baseAlpha, 0.98, clamp(rim * 0.72 + iridescence * 0.32, 0.0, 1.0));
 
     gl_FragColor = vec4(col, alpha);
   }
@@ -147,9 +143,6 @@ function easeOutQuint(x) {
   return 1 - Math.pow(1 - t, 5);
 }
 
-/**
- * 2D Perfect-Circle Thin-Film Disc Block.
- */
 export function thinFilmOrb({
   pos = [0, 0, 0],
   radius = 0.85,

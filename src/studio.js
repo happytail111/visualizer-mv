@@ -364,7 +364,7 @@ function initDawStudio() {
 
     let cssW = maxW;
     let cssH = cssW / ratio;
-    const maxH = Math.min(window.innerHeight * 0.52, 460);
+    const maxH = Math.min(window.innerHeight * 0.38, 380);
 
     if (cssH > maxH) {
       cssH = maxH;
@@ -413,16 +413,16 @@ function initDawStudio() {
   const paramCopyBtn = document.getElementById("param-copy");
 
   const PARAM_SPECS = [
-    { key: "saturation", label: "彩度", min: 0.0, max: 1.8, step: 0.02, digits: 2 },
-    { key: "spectrumShift", label: "色相シフト", min: 0.0, max: 1.0, step: 0.01, digits: 2 },
-    { key: "spectrumSpread", label: "色の広がり", min: 0.2, max: 2.2, step: 0.02, digits: 2 },
-    { key: "colorStrength", label: "発色の濃さ", min: 0.1, max: 1.2, step: 0.02, digits: 2 },
-    { key: "centerWhite", label: "中央の白み", min: 0.0, max: 0.9, step: 0.02, digits: 2 },
-    { key: "rimStrength", label: "縁の濃さ", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
-    { key: "sheen", label: "光の艶", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
-    { key: "transparency", label: "透明感", min: 0.0, max: 0.85, step: 0.02, digits: 2 },
-    { key: "grain", label: "粒子感", min: 0.0, max: 0.08, step: 0.002, digits: 3 },
-    { key: "flowSpeed", label: "動きの速度", min: 0.0, max: 0.8, step: 0.02, digits: 2 },
+    { key: "saturation", label: "彩度", min: 0.0, max: 4.0, step: 0.05, digits: 2 },
+    { key: "spectrumShift", label: "色相シフト", min: -1.0, max: 1.0, step: 0.01, digits: 2 },
+    { key: "spectrumSpread", label: "色の広がり", min: 0.0, max: 5.0, step: 0.05, digits: 2 },
+    { key: "colorStrength", label: "発色の濃さ", min: 0.0, max: 2.5, step: 0.02, digits: 2 },
+    { key: "centerWhite", label: "中央の白み", min: 0.0, max: 2.5, step: 0.02, digits: 2 },
+    { key: "rimStrength", label: "縁の濃さ", min: 0.0, max: 2.0, step: 0.02, digits: 2 },
+    { key: "sheen", label: "光の艶", min: 0.0, max: 2.5, step: 0.02, digits: 2 },
+    { key: "transparency", label: "透明感", min: 0.0, max: 1.0, step: 0.02, digits: 2 },
+    { key: "grain", label: "粒子感", min: 0.0, max: 0.15, step: 0.002, digits: 3 },
+    { key: "flowSpeed", label: "動きの速度", min: 0.0, max: 3.0, step: 0.05, digits: 2 },
   ];
 
   function renderParamSliders() {
