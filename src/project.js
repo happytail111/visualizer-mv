@@ -1,31 +1,157 @@
 // ============================================================================
-// src/project.js — Active MV Project File (Blank Starter State)
-//
-// Add tracks & blocks here. Each block supports:
-//   {
-//     id: "blk-01",
-//     name: "BLOCK NAME",
-//     startBeat: 0,       // or `start` in seconds
-//     durationBeats: 4,   // or `duration` in seconds
-//     mode: "2d",         // "acc" | "2d" | "3d" | "hybrid" | "fx"
-//     color: "#111114",
-//     fn(ctx) { ... },    // or { onStep, onRender3D, onRender2D }
-//   }
+// src/project.js — Active MV Project File
 // ============================================================================
+
+import { marbleOrb } from "./blocks/index.js";
 
 export function createProject() {
   return {
-    title: "UNTITLED",
+    title: "MARBLE STUDY",
     bpm: 120,
-    beats: 32,          // 8 bars (4/4)
-    aspect: "16:9",     // "16:9" | "9:16" | "1:1" (configured in project file, hidden from UI)
+    beats: 32,          // 8 bars (16s @ 120 BPM)
+    aspect: "16:9",
     background: "#FFFFFF",
     seed: 20260412,
     tracks: [
-      { id: "tr-1", name: "01", blocks: [] },
-      { id: "tr-2", name: "02", blocks: [] },
-      { id: "tr-3", name: "03", blocks: [] },
-      { id: "tr-4", name: "04", blocks: [] },
+      {
+        id: "tr-1",
+        name: "01",
+        blocks: [
+          {
+            id: "marble-01",
+            name: "M01",
+            startBeat: 0.5,
+            durationBeats: 3,
+            mode: "3d",
+            sticky: true,
+            color: "#3B6CE8",
+            fn: marbleOrb({
+              pos: [-0.2, 0.05, 0.4],
+              radius: 0.96,
+              colorA: "#1E56E8",
+              colorB: "#F04E36",
+              cloudiness: 0.52,
+              distortion: 0.24,
+              squish: 0.85,
+              enterBeats: 3.0,
+              spins: 1.4,
+              flowSpeed: 0.22,
+              seed: 1.73,
+              spinAxis: [0.28, 1.0, 0.18],
+            }),
+          },
+        ],
+      },
+      {
+        id: "tr-2",
+        name: "02",
+        blocks: [
+          {
+            id: "marble-02",
+            name: "M02",
+            startBeat: 5,
+            durationBeats: 3,
+            mode: "3d",
+            sticky: true,
+            color: "#1B9C7C",
+            fn: marbleOrb({
+              pos: [-2.35, -0.45, -0.2],
+              radius: 0.72,
+              colorA: "#139E7D",
+              colorB: "#F5AC1E",
+              cloudiness: 0.56,
+              distortion: 0.28,
+              squish: 0.9,
+              enterBeats: 2.5,
+              spins: 1.25,
+              flowSpeed: 0.19,
+              seed: 4.19,
+              spinAxis: [-0.4, 0.9, 0.25],
+            }),
+          },
+          {
+            id: "marble-05",
+            name: "M05",
+            startBeat: 20,
+            durationBeats: 3,
+            mode: "3d",
+            sticky: true,
+            color: "#E05A9F",
+            fn: marbleOrb({
+              pos: [-1.75, 1.15, 0.1],
+              radius: 0.56,
+              colorA: "#E24E9B",
+              colorB: "#25A68C",
+              cloudiness: 0.5,
+              distortion: 0.26,
+              squish: 0.95,
+              enterBeats: 2.4,
+              spins: 1.5,
+              flowSpeed: 0.24,
+              seed: 11.4,
+              spinAxis: [0.55, -0.8, 0.2],
+            }),
+          },
+        ],
+      },
+      {
+        id: "tr-3",
+        name: "03",
+        blocks: [
+          {
+            id: "marble-03",
+            name: "M03",
+            startBeat: 10,
+            durationBeats: 3,
+            mode: "3d",
+            sticky: true,
+            color: "#8B3FE8",
+            fn: marbleOrb({
+              pos: [2.15, 0.65, 0.0],
+              radius: 0.82,
+              colorA: "#8B3CE8",
+              colorB: "#A8E026",
+              cloudiness: 0.48,
+              distortion: 0.25,
+              squish: 0.85,
+              enterBeats: 2.8,
+              spins: 1.35,
+              flowSpeed: 0.2,
+              seed: 7.82,
+              spinAxis: [0.22, -1.0, 0.3],
+            }),
+          },
+        ],
+      },
+      {
+        id: "tr-4",
+        name: "04",
+        blocks: [
+          {
+            id: "marble-04",
+            name: "M04",
+            startBeat: 15,
+            durationBeats: 3,
+            mode: "3d",
+            sticky: true,
+            color: "#DF3A65",
+            fn: marbleOrb({
+              pos: [1.55, -1.05, 0.25],
+              radius: 0.64,
+              colorA: "#E0305E",
+              colorB: "#2CC0E6",
+              cloudiness: 0.54,
+              distortion: 0.3,
+              squish: 0.92,
+              enterBeats: 2.6,
+              spins: 1.45,
+              flowSpeed: 0.21,
+              seed: 9.25,
+              spinAxis: [-0.35, 0.85, -0.35],
+            }),
+          },
+        ],
+      },
     ],
   };
 }

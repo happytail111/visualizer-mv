@@ -25,10 +25,10 @@ export class Stage3D {
 
     this.scene = new THREE.Scene();
 
-    // Orthographic camera keeps architectural / Swiss graphic proportions crisp
-    this.frustumSize = 6;
+    // Straight-on orthographic camera so (x, y) aligns intuitively with canvas screen space
+    this.frustumSize = 5.4;
     this.camera = new THREE.OrthographicCamera(-3, 3, 3, -3, 0.1, 100);
-    this.camera.position.set(6, 5.2, 6);
+    this.camera.position.set(0, 0, 10);
     this.camera.lookAt(0, 0, 0);
   }
 
