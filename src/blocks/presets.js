@@ -241,13 +241,99 @@ ${code}`
   }
 }
 
+function resolveGroupPresetRunner(preset) {
+  const children = Array.isArray(preset.children) ? preset.children : [];
+  const compiledChildren = children.map((ch, idx) => {
+    const childPreset = ch.presetSnapshot || null;
+    const runner = childPreset ? resolvePresetRunner(childPreset) : { ok: false };
+    return {
+      idx,
+      offsetBeat: Number(ch.offsetBeat || 0),
+      durationBeats: Number(ch.durationBeats || 4),
+      mode: ch.mode || (childPreset && childPreset.mode) || "2d",
+      sticky: Boolean(ch.sticky),
+      params: ch.params ? JSON.parse(JSON.stringify(ch.params)) : {},
+      runner,
+    };
+  });
+
+  const runChildren = (phase, payload) => {
+    const { beat, startBeat, bpm, three, store } = payload;
+    const groupElapsedBeat = beat - startBeat;
+
+    for (const ch of compiledChildren) {
+      if (!ch.runner || !ch.runner.ok) continue;
+
+      const wantsPhase =
+        (phase === "acc" && (ch.mode === "acc" || ch.mode === "hybrid")) ||
+        (phase === "3d" && (ch.mode === "3d" || ch.mode === "hybrid")) ||
+        (phase === "2d" && (ch.mode === "2d" || ch.mode === "fx" || ch.mode === "hybrid"));
+      if (!wantsPhase) continue;
+
+      const childStartBeat = startBeat + ch.offsetBeat;
+      const childEndBeat = childStartBeat + ch.durationBeats;
+      const inside = beat >= childStartBeat && beat < childEndBeat;
+      const afterSticky = ch.sticky && beat >= childEndBeat;
+      if (!inside && !afterSticky) continue;
+
+      const clampedBeat = Math.min(beat, childEndBeat);
+      const localBeat = Math.max(0, clampedBeat - childStartBeat);
+      const localT = (localBeat * 60) / (bpm || 120);
+      const u = ch.durationBeats > 0 ? Math.max(0, Math.min(1, localBeat / ch.durationBeats)) : 1;
+
+      const childFn =
+        phase === "acc"
+          ? ch.runner.onStep || ch.runner.fn
+          : phase === "3d"
+          ? ch.runner.onRender3D || ch.runner.fn
+          : ch.runner.onRender2D || ch.runner.fn;
+      if (typeof childFn !== "function") continue;
+
+      const subKey = `g${ch.idx}`;
+      if (store && !store[subKey]) store[subKey] = {};
+
+      const childThree = three
+        ? {
+            ...three,
+            mount: (localKey, factoryFn) => three.mount(`${subKey}::${localKey}`, factoryFn),
+          }
+        : undefined;
+
+      childFn({
+        ...payload,
+        startBeat: childStartBeat,
+        durationBeats: ch.durationBeats,
+        localBeat,
+        localT,
+        u,
+        isStickyHold: afterSticky,
+        three: childThree,
+        store: store ? store[subKey] : {},
+        params: ch.params,
+      });
+    }
+  };
+
+  return {
+    ok: true,
+    fn: null,
+    onStep: (payload) => runChildren("acc", payload),
+    onRender3D: (payload) => runChildren("3d", payload),
+    onRender2D: (payload) => runChildren("2d", payload),
+    error: null,
+  };
+}
+
 /**
- * Resolves a block preset into an executable block function.
- * Returns { ok, fn, error }.
+ * Resolves a block preset into executable runner(s).
+ * Returns { ok, fn, onStep?, onRender3D?, onRender2D?, error }.
  */
 export function resolvePresetRunner(preset) {
   if (!preset) {
     return { ok: false, fn: null, error: "Preset not found" };
+  }
+  if (preset.kind === "group" && Array.isArray(preset.children)) {
+    return resolveGroupPresetRunner(preset);
   }
   if (preset.source === "builtin" && BUILTIN_FACTORIES[preset.id]) {
     return { ok: true, fn: BUILTIN_FACTORIES[preset.id](), error: null };
@@ -293,6 +379,9 @@ export function hydrateProject(projectData, presetMap) {
           mode: (preset && preset.mode) || blk.mode || "2d",
           params: mergedParams,
           fn: resolved.ok ? resolved.fn : () => {},
+          onStep: resolved.ok ? resolved.onStep || null : null,
+          onRender3D: resolved.ok ? resolved.onRender3D || null : null,
+          onRender2D: resolved.ok ? resolved.onRender2D || null : null,
         };
       }),
     })),

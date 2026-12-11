@@ -342,6 +342,7 @@ export class StudioStore {
       }
     }
     return {
+      app: "Visualizer Tool",
       format: "mv-studio-bundle-v1",
       exportedAt: new Date().toISOString(),
       project: JSON.parse(JSON.stringify(project)),
@@ -371,7 +372,10 @@ export class StudioStore {
       this.putProject(proj);
       return { kind: "project", id: proj.id };
     }
-    if (parsed.name && (typeof parsed.code === "string" || parsed.baseBuiltinId)) {
+    if (
+      parsed.name &&
+      (typeof parsed.code === "string" || parsed.baseBuiltinId || parsed.kind === "group")
+    ) {
       const id = parsed.id || `blk-${Date.now().toString(36)}`;
       await this.putPreset({ ...parsed, id, source: "custom" });
       return { kind: "preset", id };

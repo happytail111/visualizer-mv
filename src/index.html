@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Visualizer Tool" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#F5F5F3" />
-  <title>MV Timeline</title>
+  <title>Visualizer Tool</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     * {
@@ -14,8 +15,8 @@
     }
     html, body {
       background-color: #F5F5F3;
-      color: #111114;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #1A1A1D;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", "Segoe UI", Roboto, sans-serif;
       -webkit-tap-highlight-color: transparent;
       margin: 0;
       padding: 0;
@@ -30,12 +31,17 @@
     }
 
     /* Mobile stacked layout (< 900px) */
+    #app-root {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+    }
     #workspace-shell {
       display: flex;
       flex-direction: column;
       gap: 8px;
       padding: 8px;
-      min-height: 100dvh;
+      flex: 1;
     }
     #pane-preview {
       position: sticky;
@@ -58,11 +64,16 @@
         height: 100dvh;
         overflow: hidden;
       }
+      #app-root {
+        height: 100dvh;
+        overflow: hidden;
+      }
       #workspace-shell {
         display: grid;
         grid-template-columns: minmax(0, 1fr) 356px;
         grid-template-rows: minmax(0, 1fr) minmax(220px, 34vh);
-        height: 100dvh;
+        flex: 1;
+        min-height: 0;
         width: 100vw;
         gap: 8px;
         padding: 8px;
@@ -77,6 +88,7 @@
         padding-bottom: 0;
         display: flex;
         flex-direction: column;
+        order: unset;
       }
       #pane-sidebar {
         grid-column: 2;
@@ -86,6 +98,7 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
+        order: unset;
       }
       #pane-timeline {
         grid-column: 1 / -1;
@@ -95,6 +108,7 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
+        order: unset;
       }
     }
 
@@ -148,7 +162,7 @@
       width: 2px;
       height: 14px;
       border-radius: 1px;
-      background: rgba(255, 255, 255, 0.45);
+      background: rgba(255, 255, 255, 0.5);
       opacity: 0;
       transition: opacity 120ms ease;
     }
@@ -157,266 +171,311 @@
       opacity: 1;
     }
     .lane-drop-over {
-      background-color: #F0F4FF !important;
+      background-color: #EFF6FF !important;
       box-shadow: inset 0 0 0 1.5px #3B82F6;
     }
     .file-drop-active {
-      outline: 2px dashed #111114;
+      outline: 2px dashed #1A1A1D;
       outline-offset: -4px;
+    }
+    #daw-marquee {
+      position: absolute;
+      border: 1.5px solid #2563EB;
+      background: rgba(37, 99, 235, 0.14);
+      pointer-events: none;
+      z-index: 15;
     }
   </style>
 </head>
-<body class="bg-[#F5F5F3] text-[#111114] antialiased">
-  <div id="workspace-shell">
-
-    <!-- TOP-LEFT: Preview Canvas + Transport -->
-    <section id="pane-preview" class="flex flex-col gap-2">
-      <div id="stage-wrap" class="w-full flex-1 min-h-0 flex items-center justify-center rounded-md bg-[#EAEAE6]/70 border border-[#E4E4E0] overflow-hidden p-1.5">
-        <div id="stage-box" class="relative overflow-hidden bg-black border border-[#D8D8D4]">
-          <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
-          <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
-          <button
-            id="fs-btn"
-            type="button"
-            aria-label="全画面表示"
-            title="全画面表示"
-            class="absolute right-2 bottom-2 z-10 w-8 h-8 rounded bg-black/55 hover:bg-black/80 border border-white/20 text-white/90 flex items-center justify-center cursor-pointer"
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Minimal Fullscreen Floating Controls -->
-        <div id="fs-controls" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] items-center gap-2 px-3 py-1.5 rounded-full bg-black/70 border border-white/20 text-white backdrop-blur-sm">
-          <button id="fs-play-btn" type="button" class="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-white text-[#111114]">PLAY</button>
-          <button id="fs-reset-btn" type="button" aria-label="最初から" title="最初から" class="px-2 py-1 rounded-full text-xs font-mono text-white/85 hover:text-white hover:bg-white/10">↺</button>
-          <span id="fs-time-label" class="text-[11px] font-mono tabular-nums text-white/80 whitespace-nowrap px-1">0.00s · 1.1.1</span>
-          <button id="fs-exit-btn" type="button" aria-label="全画面を終了" title="全画面を終了" class="w-7 h-7 rounded-full text-white/90 hover:bg-white/15 flex items-center justify-center">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10H13.5M2.5 10H6V13.5" />
-            </svg>
-          </button>
-        </div>
+<body class="bg-[#F5F5F3] text-[#1A1A1D] antialiased">
+  <div id="app-root">
+    <!-- Minimal App Title Bar -->
+    <header class="shrink-0 h-9 px-3 bg-white border-b border-[#E4E4E0] flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="text-[13px] font-semibold tracking-tight text-[#1A1A1D]">Visualizer Tool</span>
+        <span class="text-[#D4D4CE]">/</span>
+        <span id="header-project-title" class="text-xs text-[#6B6B68] truncate">THIN FILM 156</span>
       </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="save-status" class="text-[11px] text-[#737370] truncate max-w-[180px]">保存済み</span>
+      </div>
+    </header>
 
-      <!-- Minimal Transport: Play/Pause + BPM + Save Status + Time -->
-      <div class="shrink-0 rounded-md bg-white border border-[#E4E4E0] px-2.5 py-1.5 flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="play-btn" type="button" class="px-3.5 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">PLAY</button>
-          <button id="rewind-btn" type="button" title="頭出し" class="px-2 py-1.5 rounded text-xs font-mono bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#111114]">⏮</button>
+    <div id="workspace-shell">
 
-          <div class="flex items-center border border-[#E4E4E0] rounded overflow-hidden">
-            <span class="px-1.5 py-1 text-[10px] font-mono text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
-            <button id="bpm-minus" type="button" class="px-1.5 py-1 text-xs font-mono hover:bg-[#F5F5F3]">-</button>
-            <input id="bpm-input" type="number" min="40" max="240" value="156" class="w-10 py-1 text-center text-xs font-mono tabular-nums bg-white text-[#111114] focus:outline-none" />
-            <button id="bpm-plus" type="button" class="px-1.5 py-1 text-xs font-mono hover:bg-[#F5F5F3]">+</button>
+      <!-- TOP-LEFT: Preview Canvas + Transport -->
+      <section id="pane-preview" class="flex flex-col gap-2">
+        <div id="stage-wrap" class="w-full flex-1 min-h-0 flex items-center justify-center rounded-md bg-[#EAEAE6]/70 border border-[#E4E4E0] overflow-hidden p-1.5">
+          <div id="stage-box" class="relative overflow-hidden bg-black border border-[#D8D8D4]">
+            <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
+            <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
+            <button
+              id="fs-btn"
+              type="button"
+              aria-label="全画面表示"
+              title="全画面表示"
+              class="absolute right-2 bottom-2 z-10 w-8 h-8 rounded bg-black/55 hover:bg-black/80 border border-white/20 text-white/90 flex items-center justify-center cursor-pointer"
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" />
+              </svg>
+            </button>
           </div>
 
-          <span id="save-status" class="text-[10px] font-mono text-[#737370] px-1 truncate max-w-[140px]">SAVED</span>
+          <!-- Minimal Fullscreen Floating Controls -->
+          <div id="fs-controls" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] items-center gap-2 px-3 py-1.5 rounded-full bg-black/70 border border-white/20 text-white backdrop-blur-sm">
+            <button id="fs-play-btn" type="button" class="px-3 py-1 rounded-full text-xs font-medium bg-white text-[#1A1A1D]">再生</button>
+            <button id="fs-reset-btn" type="button" aria-label="最初から" title="最初から" class="px-2 py-1 rounded-full text-xs text-white/85 hover:text-white hover:bg-white/10">↺</button>
+            <span id="fs-time-label" class="text-xs tabular-nums text-white/85 whitespace-nowrap px-1">0.00s · 1.1.1</span>
+            <button id="fs-exit-btn" type="button" aria-label="全画面を終了" title="全画面を終了" class="w-7 h-7 rounded-full text-white/90 hover:bg-white/15 flex items-center justify-center">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10H13.5M2.5 10H6V13.5" />
+              </svg>
+            </button>
+          </div>
         </div>
 
-        <span id="time-label" class="text-[11px] font-mono tabular-nums text-[#737370] whitespace-nowrap">0.00s · 1.1.1</span>
-      </div>
+        <!-- Minimal Transport: Play/Pause + Rewind + BPM + Time -->
+        <div class="shrink-0 rounded-md bg-white border border-[#E4E4E0] px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="play-btn" type="button" class="px-3.5 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] hover:bg-[#323236] text-white">再生</button>
+            <button id="rewind-btn" type="button" title="頭出し" class="px-2 py-1.5 rounded text-xs bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">⏮</button>
 
-      <!-- Runtime error banner (hidden unless error) -->
-      <div id="runtime-error" class="hidden shrink-0 rounded-md bg-[#FFF1F0] border border-[#F5B5B0] px-2.5 py-1.5 text-[11px] font-mono text-[#B91C1C]"></div>
-    </section>
+            <div class="flex items-center border border-[#E4E4E0] rounded overflow-hidden">
+              <span class="px-2 py-1 text-[11px] text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
+              <button id="bpm-minus" type="button" class="px-2 py-1 text-xs hover:bg-[#F5F5F3]">-</button>
+              <input id="bpm-input" type="number" min="40" max="240" value="156" class="w-10 py-1 text-center text-xs tabular-nums bg-white text-[#1A1A1D] focus:outline-none" />
+              <button id="bpm-plus" type="button" class="px-2 py-1 text-xs hover:bg-[#F5F5F3]">+</button>
+            </div>
 
-    <!-- RIGHT SIDEBAR: Inspector / Blocks & WAV Library / Local Files & Projects -->
-    <aside id="pane-sidebar" class="rounded-md bg-white border border-[#E4E4E0] flex flex-col overflow-hidden">
-      <!-- 3-Tab Switcher -->
-      <nav class="shrink-0 grid grid-cols-3 gap-1 p-1.5 border-b border-[#E4E4E0] bg-[#FAFAF8]">
-        <button type="button" data-tab="inspect" class="tab-btn py-1.5 rounded text-[11px] font-mono font-semibold bg-white text-[#111114] border border-[#E4E4E0]">INSPECT</button>
-        <button type="button" data-tab="blocks" class="tab-btn py-1.5 rounded text-[11px] font-mono font-medium text-[#6B6B68]">BLOCKS</button>
-        <button type="button" data-tab="files" class="tab-btn py-1.5 rounded text-[11px] font-mono font-medium text-[#6B6B68]">FILES</button>
-      </nav>
-
-      <!-- Scrollable Sidebar Body -->
-      <div class="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-
-        <!-- TAB 1: INSPECT -->
-        <div id="tab-inspect" class="tab-panel space-y-3">
-          <div id="insp-empty" class="hidden py-6 text-center space-y-2">
-            <p class="text-xs font-mono text-[#737370]">下のトラック上のブロックを選択するか、BLOCKS からドラッグして配置してください</p>
-            <button id="insp-go-blocks" type="button" class="px-3 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">BLOCKS を開く</button>
+            <button id="paste-btn" type="button" title="貼り付け (Ctrl/Cmd+V)" class="hidden px-2.5 py-1.5 rounded text-xs font-medium bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D] whitespace-nowrap">貼り付け</button>
           </div>
 
-          <div id="insp-body" class="space-y-3">
-            <!-- Clip Title & Quick Toggles -->
-            <div class="space-y-2 pb-2.5 border-b border-[#F0F0EC]">
+          <span id="time-label" class="text-xs tabular-nums text-[#6B6B68] whitespace-nowrap">0.00s · 1.1.1</span>
+        </div>
+
+        <!-- Runtime error banner -->
+        <div id="runtime-error" class="hidden shrink-0 rounded-md bg-[#FFF1F0] border border-[#F5B5B0] px-2.5 py-1.5 text-xs text-[#B91C1C]"></div>
+      </section>
+
+      <!-- RIGHT SIDEBAR: Inspector / Blocks & WAV Library / Local Files & Projects -->
+      <aside id="pane-sidebar" class="rounded-md bg-white border border-[#E4E4E0] flex flex-col overflow-hidden">
+        <!-- 3-Tab Switcher -->
+        <nav class="shrink-0 grid grid-cols-3 gap-1 p-1.5 border-b border-[#E4E4E0] bg-[#FAFAF8]">
+          <button type="button" data-tab="inspect" class="tab-btn py-1.5 rounded text-xs font-semibold bg-white text-[#1A1A1D] border border-[#E4E4E0]">選択中</button>
+          <button type="button" data-tab="blocks" class="tab-btn py-1.5 rounded text-xs font-medium text-[#6B6B68]">ブロック</button>
+          <button type="button" data-tab="files" class="tab-btn py-1.5 rounded text-xs font-medium text-[#6B6B68]">ファイル</button>
+        </nav>
+
+        <!-- Scrollable Sidebar Body -->
+        <div class="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+
+          <!-- TAB 1: INSPECT -->
+          <div id="tab-inspect" class="tab-panel space-y-3">
+            <!-- Empty Selection -->
+            <div id="insp-empty" class="hidden py-6 text-center space-y-2.5">
+              <p class="text-xs text-[#737370] leading-relaxed">下のトラック上のブロックを選択するか、<br />「ブロック」タブからドラッグして配置してください。</p>
+              <button id="insp-go-blocks" type="button" class="px-3 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] text-white">ブロック一覧を開く</button>
+            </div>
+
+            <!-- Multi-Select Panel (when 2+ blocks selected) -->
+            <div id="insp-multi" class="hidden space-y-3">
+              <div class="rounded-md border border-[#E4E4E0] bg-[#FAFAF8] p-3 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span id="multi-count-label" class="text-xs font-semibold text-[#1A1A1D]">2個のブロックを選択中</span>
+                  <button id="multi-clear-btn" type="button" class="text-[11px] text-[#737370] hover:text-[#1A1A1D]">選択解除</button>
+                </div>
+                <p class="text-[11px] text-[#6B6B68] leading-relaxed">
+                  選択したブロックをまとめてドラッグ移動・コピペしたり、1つの再利用ブロックとして保存できます。
+                </p>
+                <div class="flex flex-col gap-1.5 pt-1">
+                  <button id="multi-group-btn" type="button" class="w-full py-2 px-3 rounded text-xs font-medium bg-[#1A1A1D] hover:bg-[#323236] text-white">1つのブロックとしてまとめて保存</button>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button id="multi-copy-btn" type="button" class="py-1.5 px-2.5 rounded text-xs bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">コピー</button>
+                    <button id="multi-del-btn" type="button" class="py-1.5 px-2.5 rounded text-xs bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C]">まとめて削除</button>
+                  </div>
+                </div>
+              </div>
+              <div id="multi-list" class="space-y-1"></div>
+            </div>
+
+            <!-- Single-Block Inspector -->
+            <div id="insp-body" class="space-y-3">
+              <div class="space-y-2 pb-2.5 border-b border-[#F0F0EC]">
+                <div class="flex items-center gap-1.5">
+                  <input id="insp-name-input" type="text" class="min-w-0 flex-1 px-2 py-1 rounded border border-[#E4E4E0] text-xs font-semibold text-[#1A1A1D] bg-[#FAFAF8]" />
+                  <span id="insp-mode-badge" class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#EDEDEA] text-[#525250] shrink-0">3D</span>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1">
+                    <button id="insp-jump" type="button" class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">位置へ</button>
+                    <button id="insp-sticky" type="button" class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] text-[#1A1A1D]">維持</button>
+                    <button id="insp-toggle" type="button" class="px-2 py-1 rounded text-[11px] font-medium bg-[#1A1A1D] text-white">ON</button>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button id="insp-copy-clip" type="button" title="コピー (Ctrl/Cmd+C)" class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">コピー</button>
+                    <button id="insp-dup" type="button" class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">複製</button>
+                    <button id="insp-del" type="button" class="px-2 py-1 rounded text-[11px] bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C]">削除</button>
+                  </div>
+                </div>
+                <div class="flex items-center justify-between text-[11px] tabular-nums text-[#737370] bg-[#FAFAF8] rounded px-2 py-1 border border-[#F0F0EC]">
+                  <span id="insp-timing-meta">TR 01 · 開始 0拍 · 長さ 16拍</span>
+                  <span class="text-[10px] text-[#9A9A96]">Shift+クリックで複数選択</span>
+                </div>
+              </div>
+
+              <!-- Per-Block Parameters -->
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-xs font-semibold text-[#1A1A1D]">パラメータ</span>
+                  <div class="flex items-center gap-1">
+                    <button id="param-save-preset" type="button" class="px-2 py-0.5 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">プリセット保存</button>
+                    <button id="param-reset" type="button" class="px-2 py-0.5 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">初期化</button>
+                    <button id="param-copy" type="button" class="px-2 py-0.5 rounded text-[11px] font-medium bg-[#1A1A1D] text-white">JSON</button>
+                  </div>
+                </div>
+                <div id="param-sliders" class="space-y-2"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: BLOCKS & WAV LIBRARY -->
+          <div id="tab-blocks" class="tab-panel hidden space-y-3">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-[#F0F0EC]">
+                <span class="text-xs font-semibold text-[#1A1A1D]">ブロックプリセット</span>
+                <label class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D] cursor-pointer">
+                  + JSON読込
+                  <input id="block-import-input" type="file" accept=".json,application/json" multiple class="hidden" />
+                </label>
+              </div>
+              <p class="text-[11px] text-[#8A8A86]">下のトラックへドラッグ＆ドロップ、または「+」で配置</p>
+              <div id="preset-list" class="space-y-1.5"></div>
+            </div>
+
+            <!-- WAV / Audio Files -->
+            <div class="pt-2.5 border-t border-[#E4E4E0] space-y-2">
+              <div class="flex items-center justify-between gap-2 pb-1">
+                <span class="text-xs font-semibold text-[#1A1A1D]">WAV / 音声</span>
+                <label class="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1A1A1D] text-white cursor-pointer">
+                  + WAV読込
+                  <input id="wav-import-input" type="file" accept=".wav,audio/wav,audio/*" multiple class="hidden" />
+                </label>
+              </div>
+              <p class="text-[11px] text-[#8A8A86]">WAVファイルを直接タイムラインへドロップしても配置できます</p>
+              <div id="audio-list" class="space-y-1.5"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: LOCAL FILES & PROJECTS -->
+          <div id="tab-files" class="tab-panel hidden space-y-3">
+            <!-- Local PC Folder Real-Time Save -->
+            <div class="rounded border border-[#E4E4E0] bg-[#FAFAF8] p-2.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-[#1A1A1D]">ローカルフォルダ連携</span>
+                <span id="local-fs-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]">ブラウザ保存</span>
+              </div>
+              <p class="text-[11px] text-[#525250] leading-relaxed">
+                PCのフォルダを選ぶと、projects / blocks / audio へローカルファイルとしてリアルタイム自動保存・読み込みされます。
+              </p>
               <div class="flex items-center gap-1.5">
-                <input id="insp-name-input" type="text" class="min-w-0 flex-1 px-2 py-1 rounded border border-[#E4E4E0] text-xs font-mono font-bold text-[#111114] bg-[#FAFAF8]" />
-                <span id="insp-mode-badge" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#525250] shrink-0">3D</span>
+                <button id="local-fs-connect" type="button" class="px-2.5 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] text-white">フォルダを開く</button>
+                <button id="local-fs-disconnect" type="button" class="hidden px-2 py-1.5 rounded text-xs bg-[#EDEDEA] text-[#1A1A1D]">解除</button>
               </div>
-              <div class="flex flex-wrap items-center justify-between gap-1.5">
-                <div class="flex items-center gap-1">
-                  <button id="insp-jump" type="button" class="px-2 py-1 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#111114]">JUMP</button>
-                  <button id="insp-sticky" type="button" class="px-2 py-1 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#111114]">STICKY</button>
-                  <button id="insp-toggle" type="button" class="px-2 py-1 rounded text-[11px] font-mono font-semibold bg-[#111114] text-white">ON</button>
-                </div>
-                <div class="flex items-center gap-1">
-                  <button id="insp-dup" type="button" class="px-2 py-1 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#111114]">DUP</button>
-                  <button id="insp-del" type="button" class="px-2 py-1 rounded text-[11px] font-mono bg-[#FEE2E2] text-[#B91C1C]">DEL</button>
-                </div>
-              </div>
-              <div class="flex items-center justify-between text-[11px] font-mono text-[#737370] bg-[#FAFAF8] rounded px-2 py-1 border border-[#F0F0EC]">
-                <span id="insp-timing-meta">TR 01 · start 0b · len 16b</span>
-                <span class="text-[10px] text-[#9A9A96]">ドラッグで移動/伸縮</span>
-              </div>
+              <div id="local-fs-status" class="text-[11px] text-[#525250]"></div>
             </div>
 
-            <!-- Per-Block Parameters -->
-            <div class="space-y-2.5">
-              <div class="flex items-center justify-between gap-1.5">
-                <span class="text-[11px] font-mono font-semibold text-[#111114]">PARAMETERS</span>
+            <!-- Projects -->
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2 pb-1 border-b border-[#F0F0EC]">
+                <span class="text-xs font-semibold text-[#1A1A1D]">プロジェクト</span>
                 <div class="flex items-center gap-1">
-                  <button id="param-save-preset" type="button" class="px-2 py-0.5 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#111114]">SAVE PRESET</button>
-                  <button id="param-reset" type="button" class="px-2 py-0.5 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#111114]">RESET</button>
-                  <button id="param-copy" type="button" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#111114] text-white">COPY</button>
+                  <button id="proj-new-btn" type="button" class="px-2 py-1 rounded text-[11px] font-medium bg-[#1A1A1D] text-white">+ 新規</button>
+                  <button id="proj-dup-btn" type="button" class="px-2 py-1 rounded text-[11px] bg-[#EDEDEA] text-[#1A1A1D]">複製</button>
+                  <button id="proj-del-btn" type="button" class="px-2 py-1 rounded text-[11px] bg-[#FEE2E2] text-[#B91C1C]">削除</button>
                 </div>
               </div>
-              <div id="param-sliders" class="space-y-2"></div>
+              <div id="proj-list" class="space-y-1.5"></div>
             </div>
-          </div>
-        </div>
 
-        <!-- TAB 2: BLOCKS & WAV LIBRARY (Drag onto tracks!) -->
-        <div id="tab-blocks" class="tab-panel hidden space-y-3">
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-[#F0F0EC]">
-              <span class="text-[11px] font-mono font-semibold text-[#111114]">BLOCK PRESETS</span>
-              <label class="px-2 py-1 rounded text-[10px] font-mono bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#111114] cursor-pointer">
-                + LOAD .JSON
-                <input id="block-import-input" type="file" accept=".json,application/json" multiple class="hidden" />
+            <!-- Current Project Settings -->
+            <div class="pt-2 border-t border-[#F0F0EC] space-y-2.5">
+              <label class="block space-y-1">
+                <span class="text-[11px] text-[#737370]">プロジェクト名</span>
+                <input id="proj-title-input" type="text" class="w-full px-2 py-1.5 rounded border border-[#E4E4E0] text-xs bg-[#FAFAF8]" />
               </label>
-            </div>
-            <p class="text-[10px] font-mono text-[#8A8A86]">下のトラックへドラッグ＆ドロップ、または「+」で配置</p>
-            <div id="preset-list" class="space-y-1.5"></div>
-          </div>
-
-          <!-- WAV / Audio Files -->
-          <div class="pt-2.5 border-t border-[#E4E4E0] space-y-2">
-            <div class="flex items-center justify-between gap-2 pb-1">
-              <span class="text-[11px] font-mono font-semibold text-[#111114]">WAV / AUDIO</span>
-              <label class="px-2.5 py-1 rounded text-[10px] font-mono font-semibold bg-[#111114] text-white cursor-pointer">
-                + LOAD WAV
-                <input id="wav-import-input" type="file" accept=".wav,audio/wav,audio/*" multiple class="hidden" />
-              </label>
-            </div>
-            <p class="text-[10px] font-mono text-[#8A8A86]">WAVファイルを直接タイムラインへドロップしても配置できます</p>
-            <div id="audio-list" class="space-y-1.5"></div>
-          </div>
-        </div>
-
-        <!-- TAB 3: LOCAL FILES & PROJECTS -->
-        <div id="tab-files" class="tab-panel hidden space-y-3">
-          <!-- Local PC Folder Real-Time Save -->
-          <div class="rounded border border-[#E4E4E0] bg-[#FAFAF8] p-2.5 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-mono font-semibold text-[#111114]">LOCAL FOLDER</span>
-              <span id="local-fs-badge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]">BROWSER ONLY</span>
-            </div>
-            <p class="text-[10px] text-[#525250] leading-relaxed">
-              PC上のフォルダを接続すると、<code class="font-mono text-[#111114]">projects/</code>・<code class="font-mono text-[#111114]">blocks/</code>・<code class="font-mono text-[#111114]">audio/</code> へローカルファイルとしてリアルタイム自動保存・読み込みされます。
-            </p>
-            <div class="flex items-center gap-1.5">
-              <button id="local-fs-connect" type="button" class="px-2.5 py-1.5 rounded text-[11px] font-mono font-semibold bg-[#111114] text-white">OPEN FOLDER</button>
-              <button id="local-fs-disconnect" type="button" class="hidden px-2 py-1.5 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#111114]">DISCONNECT</button>
-            </div>
-            <div id="local-fs-status" class="text-[10px] font-mono text-[#525250]"></div>
-          </div>
-
-          <!-- Projects -->
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-2 pb-1 border-b border-[#F0F0EC]">
-              <span class="text-[11px] font-mono font-semibold text-[#111114]">PROJECTS</span>
-              <div class="flex items-center gap-1">
-                <button id="proj-new-btn" type="button" class="px-2 py-1 rounded text-[10px] font-mono font-semibold bg-[#111114] text-white">+ NEW</button>
-                <button id="proj-dup-btn" type="button" class="px-2 py-1 rounded text-[10px] font-mono bg-[#EDEDEA] text-[#111114]">DUP</button>
-                <button id="proj-del-btn" type="button" class="px-2 py-1 rounded text-[10px] font-mono bg-[#FEE2E2] text-[#B91C1C]">DEL</button>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="block space-y-1">
+                  <span class="text-[11px] text-[#737370]">長さ（拍）</span>
+                  <div class="flex items-center gap-1">
+                    <input id="proj-beats-input" type="number" min="4" max="512" step="4" class="w-16 px-2 py-1 rounded border border-[#E4E4E0] text-xs tabular-nums bg-[#FAFAF8]" />
+                    <button type="button" data-beats="32" class="beats-quick px-1.5 py-1 rounded text-[11px] bg-[#EDEDEA]">8小節</button>
+                    <button type="button" data-beats="64" class="beats-quick px-1.5 py-1 rounded text-[11px] bg-[#EDEDEA]">16小節</button>
+                  </div>
+                </label>
+                <label class="block space-y-1">
+                  <span class="text-[11px] text-[#737370]">背景色</span>
+                  <div class="flex items-center gap-1">
+                    <input id="proj-bg-input" type="color" value="#000000" class="w-7 h-7 rounded border border-[#E4E4E0] bg-white cursor-pointer" />
+                    <button type="button" data-bg="#000000" class="bg-quick px-2 py-1 rounded text-[11px] bg-[#1A1A1D] text-white">黒</button>
+                    <button type="button" data-bg="#FFFFFF" class="bg-quick px-2 py-1 rounded text-[11px] border border-[#E4E4E0] bg-white text-[#1A1A1D]">白</button>
+                  </div>
+                </label>
               </div>
             </div>
-            <div id="proj-list" class="space-y-1.5"></div>
-          </div>
 
-          <!-- Current Project Settings -->
-          <div class="pt-2 border-t border-[#F0F0EC] space-y-2.5">
-            <label class="block space-y-0.5">
-              <span class="text-[10px] font-mono text-[#737370]">PROJECT TITLE</span>
-              <input id="proj-title-input" type="text" class="w-full px-2 py-1 rounded border border-[#E4E4E0] text-xs font-mono bg-[#FAFAF8]" />
-            </label>
-            <div class="grid grid-cols-2 gap-2">
-              <label class="block space-y-0.5">
-                <span class="text-[10px] font-mono text-[#737370]">LENGTH (BEATS)</span>
-                <div class="flex items-center gap-1">
-                  <input id="proj-beats-input" type="number" min="4" max="512" step="4" class="w-16 px-2 py-1 rounded border border-[#E4E4E0] text-xs font-mono tabular-nums bg-[#FAFAF8]" />
-                  <button type="button" data-beats="32" class="beats-quick px-1.5 py-1 rounded text-[10px] font-mono bg-[#EDEDEA]">8bar</button>
-                  <button type="button" data-beats="64" class="beats-quick px-1.5 py-1 rounded text-[10px] font-mono bg-[#EDEDEA]">16bar</button>
-                </div>
-              </label>
-              <label class="block space-y-0.5">
-                <span class="text-[10px] font-mono text-[#737370]">BACKGROUND</span>
-                <div class="flex items-center gap-1">
-                  <input id="proj-bg-input" type="color" value="#000000" class="w-7 h-7 rounded border border-[#E4E4E0] bg-white cursor-pointer" />
-                  <button type="button" data-bg="#000000" class="bg-quick px-1.5 py-1 rounded text-[10px] font-mono bg-[#111114] text-white">BLK</button>
-                  <button type="button" data-bg="#FFFFFF" class="bg-quick px-1.5 py-1 rounded text-[10px] font-mono border border-[#E4E4E0] bg-white text-[#111114]">WHT</button>
-                </div>
-              </label>
+            <!-- File Export / Import -->
+            <div class="pt-2 border-t border-[#F0F0EC] space-y-1.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="proj-export-btn" type="button" class="px-2.5 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] text-white">JSON保存</button>
+                <label class="px-2.5 py-1.5 rounded text-xs bg-[#EDEDEA] text-[#1A1A1D] cursor-pointer">
+                  JSON読込
+                  <input id="proj-import-input" type="file" accept=".json,application/json" class="hidden" />
+                </label>
+              </div>
+              <div id="proj-io-status" class="text-[11px] text-[#737370]"></div>
             </div>
           </div>
 
-          <!-- File Export / Import -->
-          <div class="pt-2 border-t border-[#F0F0EC] space-y-1.5">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <button id="proj-export-btn" type="button" class="px-2.5 py-1.5 rounded text-[11px] font-mono font-semibold bg-[#111114] text-white">SAVE .JSON</button>
-              <label class="px-2.5 py-1.5 rounded text-[11px] font-mono bg-[#EDEDEA] text-[#111114] cursor-pointer">
-                LOAD .JSON
-                <input id="proj-import-input" type="file" accept=".json,application/json" class="hidden" />
-              </label>
+        </div>
+      </aside>
+
+      <!-- BOTTOM FULL-WIDTH: DAW Multi-Track Timeline -->
+      <section id="pane-timeline" class="rounded-md bg-white border border-[#E4E4E0] overflow-hidden flex flex-col">
+        <!-- Timeline Toolbar + Ruler -->
+        <div class="shrink-0 flex items-stretch border-b border-[#E4E4E0] bg-[#FAFAF8]">
+          <div class="w-36 sm:w-44 shrink-0 px-1.5 py-1 border-r border-[#E4E4E0] flex items-center justify-between gap-1">
+            <div class="flex items-center gap-1 shrink-0">
+              <button id="add-vtrack-btn" type="button" title="映像トラックを追加" class="px-1.5 py-0.5 rounded text-[11px] bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D] whitespace-nowrap">+映像</button>
+              <button id="add-atrack-btn" type="button" title="音声トラックを追加" class="px-1.5 py-0.5 rounded text-[11px] bg-[#E6F4EA] hover:bg-[#D5ECDC] text-[#1E6E42] whitespace-nowrap">+WAV</button>
             </div>
-            <div id="proj-io-status" class="text-[10px] font-mono text-[#737370]"></div>
+            <select id="snap-select" title="スナップ単位" class="px-1 py-0.5 rounded border border-[#E4E4E0] bg-white text-[11px] text-[#525250] shrink-0">
+              <option value="0.25" selected>1/16</option>
+              <option value="0.5">1/8</option>
+              <option value="1">1/4</option>
+              <option value="0">自由</option>
+            </select>
+          </div>
+          <div id="daw-timeline-col" class="relative flex-1 touch-none cursor-ew-resize">
+            <div id="daw-ruler" class="relative h-7"></div>
           </div>
         </div>
 
-      </div>
-    </aside>
-
-    <!-- BOTTOM FULL-WIDTH: DAW Multi-Track Timeline (Visual + WAV Audio) -->
-    <section id="pane-timeline" class="rounded-md bg-white border border-[#E4E4E0] overflow-hidden flex flex-col">
-      <!-- Timeline Toolbar + Ruler -->
-      <div class="shrink-0 flex items-stretch border-b border-[#E4E4E0] bg-[#FAFAF8]">
-        <div class="w-28 sm:w-32 shrink-0 px-1.5 py-1 border-r border-[#E4E4E0] flex items-center justify-between gap-1">
-          <div class="flex items-center gap-0.5">
-            <button id="add-vtrack-btn" type="button" title="映像トラックを追加" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#111114]">+V</button>
-            <button id="add-atrack-btn" type="button" title="WAV音声トラックを追加" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#E6F4EA] hover:bg-[#D5ECDC] text-[#1E6E42]">+WAV</button>
-          </div>
-          <select id="snap-select" title="スナップ単位" class="px-1 py-0.5 rounded border border-[#E4E4E0] bg-white text-[10px] font-mono text-[#525250]">
-            <option value="0.25" selected>1/16</option>
-            <option value="0.5">1/8</option>
-            <option value="1">1/4</option>
-            <option value="0">FREE</option>
-          </select>
-        </div>
-        <div id="daw-timeline-col" class="relative flex-1 touch-none cursor-ew-resize">
-          <div id="daw-ruler" class="relative h-7"></div>
-        </div>
-      </div>
-
-      <!-- Scrollable Track Stack + Full-Height Playhead -->
-      <div id="daw-scroll-body" class="relative flex-1 min-h-0 overflow-y-auto">
-        <div class="relative min-h-full">
-          <div id="daw-tracks"></div>
-          <div class="pointer-events-none absolute top-0 bottom-0 left-28 sm:left-32 right-0 overflow-hidden z-10">
-            <div id="daw-playhead" class="absolute top-0 bottom-0 w-0.5 bg-[#E53524]" style="left: 0%">
-              <div class="w-2.5 h-2.5 -ml-[4px] -mt-0.5 bg-[#E53524] rotate-45"></div>
+        <!-- Scrollable Track Stack + Marquee Selection + Full-Height Playhead -->
+        <div id="daw-scroll-body" class="relative flex-1 min-h-0 overflow-y-auto">
+          <div id="daw-tracks-container" class="relative min-h-full">
+            <div id="daw-tracks"></div>
+            <div id="daw-marquee" class="hidden"></div>
+            <div class="pointer-events-none absolute top-0 bottom-0 left-36 sm:left-44 right-0 overflow-hidden z-10">
+              <div id="daw-playhead" class="absolute top-0 bottom-0 w-0.5 bg-[#E53524]" style="left: 0%">
+                <div class="w-2.5 h-2.5 -ml-[4px] -mt-0.5 bg-[#E53524] rotate-45"></div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
+    </div>
   </div>
 
   <script type="module" src="./app.js"></script>
