@@ -4,132 +4,99 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0D0D0F" />
-  <title>DAW MV STUDIO // 3D + 2D Timeline</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#F5F5F3" />
+  <title>MV Timeline</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    :root {
-      --background: #0D0D0F;
-      --foreground: #F2F1EC;
-      --card: #141417;
-      --border: #2A2A30;
-      --primary: #F2F1EC;
-      --primary-foreground: #0D0D0F;
-      --secondary: #202026;
-      --secondary-foreground: #DFDED8;
-      --muted-foreground: #8C8B86;
-    }
     html, body {
-      background-color: var(--background);
-      color: var(--foreground);
+      background-color: #F5F5F3;
+      color: #111114;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       -webkit-tap-highlight-color: transparent;
     }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+    }
   </style>
 </head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
-  <div class="max-w-4xl mx-auto px-2.5 py-2.5 sm:px-4 sm:py-4 space-y-2.5">
-    <!-- Header -->
-    <header class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-      <div class="min-w-0">
-        <h1 class="text-xs sm:text-sm font-mono font-bold tracking-wider truncate">DAW MV STUDIO</h1>
-        <p class="text-[11px] font-mono text-[var(--muted-foreground)] truncate">TRACKS &times; CUSTOM BLOCKS (3D + 2D ACC)</p>
-      </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <span id="fps-badge" class="px-2 py-0.5 rounded text-xs font-mono tabular-nums bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">60 FPS</span>
-        <button id="theme-btn" type="button" class="px-2 py-1 rounded text-xs font-mono border border-[var(--border)] text-[var(--foreground)]">PAPER</button>
-        <button id="fs-btn" type="button" class="px-2 py-1 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">FULL</button>
-      </div>
-    </header>
-
-    <!-- 2-Layer Preview Stage -->
-    <section id="stage-wrap" class="w-full rounded-lg bg-[var(--card)] border border-[var(--border)] p-2 flex flex-col items-center justify-center overflow-hidden">
-      <div id="stage-box" class="relative overflow-hidden border border-[var(--border)]">
+<body class="bg-[#F5F5F3] text-[#111114] antialiased m-0 p-0">
+  <div class="max-w-4xl mx-auto px-2.5 py-3 sm:px-4 sm:py-4 space-y-2.5">
+    <!-- Pure White 2-Layer Preview Canvas -->
+    <section id="stage-wrap" class="w-full flex items-center justify-center">
+      <div id="stage-box" class="relative overflow-hidden bg-white border border-[#E4E4E0] shadow-xs">
         <canvas id="canvas-3d" class="absolute inset-0 block"></canvas>
         <canvas id="canvas-2d" class="absolute inset-0 block pointer-events-none"></canvas>
       </div>
-
-      <div class="w-full flex items-center justify-between gap-2 pt-2 text-[11px] font-mono text-[var(--muted-foreground)]">
-        <span id="time-label" class="tabular-nums truncate">t=0.00s · B1.0 · F000</span>
-        <span id="cache-label" class="tabular-nums shrink-0">SNAP 1 · +0f</span>
-      </div>
     </section>
 
-    <!-- Transport Bar -->
-    <section class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-2.5 flex flex-wrap items-center gap-1.5">
-      <button id="play-btn" type="button" class="px-3.5 py-1.5 rounded text-xs font-mono font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">PAUSE</button>
-      <button id="prev-btn" type="button" class="px-2 py-1.5 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">-1F</button>
-      <button id="next-btn" type="button" class="px-2 py-1.5 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">+1F</button>
-      <button id="reset-btn" type="button" class="px-2 py-1.5 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">t=0</button>
+    <!-- Minimal Transport: Play/Pause + BPM + Time -->
+    <section class="rounded-md bg-white border border-[#E4E4E0] px-2.5 py-2 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <button id="play-btn" type="button" class="px-4 py-1.5 rounded text-xs font-mono font-semibold bg-[#111114] text-white">PLAY</button>
 
-      <div class="flex items-center gap-1 ml-auto">
-        <button type="button" data-speed="0.5">0.5x</button>
-        <button type="button" data-speed="1">1x</button>
-        <button type="button" data-speed="2">2x</button>
-        <span class="w-px h-4 bg-[var(--border)] mx-0.5"></span>
-        <button type="button" data-aspect="16:9">16:9</button>
-        <button type="button" data-aspect="9:16">9:16</button>
-        <button type="button" data-aspect="1:1">1:1</button>
+        <div class="flex items-center border border-[#E4E4E0] rounded overflow-hidden">
+          <span class="px-2 py-1 text-[10px] font-mono text-[#737370] bg-[#FAFAF8] border-r border-[#E4E4E0]">BPM</span>
+          <button id="bpm-minus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">-</button>
+          <input id="bpm-input" type="number" min="40" max="240" value="120" class="w-11 py-1 text-center text-xs font-mono tabular-nums bg-white text-[#111114] focus:outline-none" />
+          <button id="bpm-plus" type="button" class="px-2 py-1 text-xs font-mono hover:bg-[#F5F5F3]">+</button>
+        </div>
       </div>
+
+      <span id="time-label" class="text-xs font-mono tabular-nums text-[#737370]">0.00s · 1.1</span>
     </section>
 
-    <!-- Interactive DAW Multi-Track Arrangement View -->
-    <section class="rounded-lg bg-[var(--card)] border border-[var(--border)] overflow-hidden">
-      <!-- Ruler Row -->
-      <div class="flex items-stretch border-b border-[var(--border)] bg-[var(--card)]">
-        <div class="w-24 sm:w-28 shrink-0 px-2 py-1.5 border-r border-[var(--border)] text-[10px] font-mono font-bold text-[var(--muted-foreground)] flex items-center">
-          TRACKS
+    <!-- DAW Multi-Track Timeline -->
+    <section class="rounded-md bg-white border border-[#E4E4E0] overflow-hidden">
+      <div class="flex items-stretch border-b border-[#E4E4E0] bg-[#FAFAF8]">
+        <div class="w-20 sm:w-24 shrink-0 px-2 py-1 border-r border-[#E4E4E0] text-[10px] font-mono text-[#8A8A86] flex items-center">
+          BAR
         </div>
         <div id="daw-timeline-col" class="relative flex-1 touch-none cursor-ew-resize">
-          <div id="daw-ruler" class="relative h-6 bg-[var(--card)]"></div>
+          <div id="daw-ruler" class="relative h-6"></div>
         </div>
       </div>
 
-      <!-- Tracks Container + Overlaid Playhead -->
       <div class="relative">
         <div id="daw-tracks"></div>
-        <!-- Playhead overlay aligned strictly to right timeline column -->
-        <div class="pointer-events-none absolute top-0 bottom-0 left-24 sm:left-28 right-0 overflow-hidden">
-          <div id="daw-playhead" class="absolute top-0 bottom-0 w-0.5 bg-[#FF3B1D]" style="left: 0%">
-            <div class="w-2.5 h-2.5 -ml-1 -mt-0.5 bg-[#FF3B1D] rotate-45"></div>
+        <div class="pointer-events-none absolute top-0 bottom-0 left-20 sm:left-24 right-0 overflow-hidden">
+          <div id="daw-playhead" class="absolute top-0 bottom-0 w-0.5 bg-[#E53524]" style="left: 0%">
+            <div class="w-2 h-2 -ml-[3px] -mt-0.5 bg-[#E53524] rotate-45"></div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Selected Block Inspector (appears when tapping any block on the timeline) -->
-    <section id="block-inspector" class="hidden rounded-lg bg-[var(--card)] border border-[var(--border)] p-2.5 space-y-2">
+    <!-- Block Inspector (hidden until a block is tapped) -->
+    <section id="block-inspector" class="hidden rounded-md bg-white border border-[#E4E4E0] p-2.5 space-y-2">
       <div class="flex items-center justify-between gap-2">
         <div class="min-w-0">
           <div id="insp-name" class="text-xs font-mono font-bold truncate">BLOCK</div>
-          <div id="insp-meta" class="text-[11px] font-mono text-[var(--muted-foreground)] truncate">start 0.00s</div>
+          <div id="insp-meta" class="text-[11px] font-mono text-[#737370] truncate"></div>
         </div>
         <div class="flex items-center gap-1 shrink-0">
-          <button id="insp-jump" type="button" class="px-2 py-1 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">JUMP</button>
-          <button id="insp-toggle" type="button" class="px-2.5 py-1 rounded text-xs font-mono font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">ON</button>
-          <button id="insp-delete" type="button" class="px-2 py-1 rounded text-xs font-mono bg-[var(--secondary)] text-[#FF5544]">DEL</button>
+          <button id="insp-jump" type="button" class="px-2 py-1 rounded text-xs font-mono bg-[#EDEDEA] text-[#111114]">JUMP</button>
+          <button id="insp-toggle" type="button" class="px-2.5 py-1 rounded text-xs font-mono font-semibold bg-[#111114] text-white">ON</button>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+      <div class="flex flex-wrap items-center gap-3 text-xs font-mono">
         <div class="flex items-center gap-1">
-          <span class="text-[var(--muted-foreground)]">START</span>
-          <button id="insp-start-minus" type="button" class="px-2 py-1 rounded bg-[var(--secondary)]">-0.5s</button>
-          <button id="insp-start-plus" type="button" class="px-2 py-1 rounded bg-[var(--secondary)]">+0.5s</button>
+          <span class="text-[#737370]">START</span>
+          <button id="insp-start-minus" type="button" class="px-2 py-1 rounded bg-[#EDEDEA]">-1b</button>
+          <button id="insp-start-plus" type="button" class="px-2 py-1 rounded bg-[#EDEDEA]">+1b</button>
         </div>
         <div class="flex items-center gap-1">
-          <span class="text-[var(--muted-foreground)]">LEN</span>
-          <button id="insp-dur-minus" type="button" class="px-2 py-1 rounded bg-[var(--secondary)]">-0.5s</button>
-          <button id="insp-dur-plus" type="button" class="px-2 py-1 rounded bg-[var(--secondary)]">+0.5s</button>
+          <span class="text-[#737370]">LEN</span>
+          <button id="insp-dur-minus" type="button" class="px-2 py-1 rounded bg-[#EDEDEA]">-1b</button>
+          <button id="insp-dur-plus" type="button" class="px-2 py-1 rounded bg-[#EDEDEA]">+1b</button>
         </div>
       </div>
-    </section>
-
-    <!-- Quick Add Block Bar -->
-    <section class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-2.5 space-y-1.5">
-      <div class="text-[10px] font-mono font-bold text-[var(--muted-foreground)]">DROP BLOCK AT PLAYHEAD</div>
-      <div id="quick-add-row" class="flex items-center gap-1.5 overflow-x-auto pb-0.5"></div>
     </section>
   </div>
 

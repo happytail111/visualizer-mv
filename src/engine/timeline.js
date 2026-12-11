@@ -104,6 +104,12 @@ export class AccumulationTimeline {
     this.simState = null;
   }
 
+  setDuration(seconds) {
+    this.duration = Math.max(1, seconds);
+    this.totalFrames = Math.max(1, Math.round(this.duration * FPS));
+    this.resetCache();
+  }
+
   initAtFrameZero() {
     this.accCtx.setTransform(1, 0, 0, 1, 0, 0);
     this.accCtx.clearRect(0, 0, this.accCanvas.width, this.accCanvas.height);
