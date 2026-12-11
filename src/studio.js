@@ -2003,6 +2003,10 @@ async function initDawStudio() {
       }
     }
 
+    if (allPresets.length === 0 && !q) {
+      ensureFolder("blocks", "blocks");
+    }
+
     // Audio WAV folder
     const audioItems = Object.values(store.audioMeta).filter(
       (m) => !q || m.name.toLowerCase().includes(q)
@@ -2071,7 +2075,10 @@ async function initDawStudio() {
       if (folder.items.length === 0) {
         const emptyLine = document.createElement("div");
         emptyLine.className = "px-2 py-1 text-[11px] text-[#9A9A96]";
-        emptyLine.textContent = "（ファイルなし）";
+        emptyLine.textContent =
+          folder.key === "blocks"
+            ? "（フォルダ接続または +JSON/JS で読込）"
+            : "（ファイルなし）";
         listWrap.appendChild(emptyLine);
       } else {
         for (const entry of folder.items) {

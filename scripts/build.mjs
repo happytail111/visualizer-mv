@@ -46,15 +46,14 @@ async function build() {
   }
   fs.writeFileSync(path.join(docsDir, ".nojekyll"), "", "utf8");
 
-  const dataSrc = path.join(rootDir, "data");
+  // Ensure no project/block data is deployed to GitHub Pages
   const dataDst = path.join(docsDir, "data");
-  if (fs.existsSync(dataSrc)) {
+  if (fs.existsSync(dataDst)) {
     fs.rmSync(dataDst, { recursive: true, force: true });
-    fs.cpSync(dataSrc, dataDst, { recursive: true });
   }
 
   const jsKb = (fs.statSync(outJs).size / 1024).toFixed(1);
-  console.log(`Built GitHub Pages bundle: docs/app.js (${jsKb} KB) + docs/index.html + docs/data/`);
+  console.log(`Built GitHub Pages bundle: docs/app.js (${jsKb} KB) + docs/index.html`);
 }
 
 build().catch((err) => {

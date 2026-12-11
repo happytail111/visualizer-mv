@@ -1,7 +1,8 @@
 // ============================================================================
 // src/storage/store.js — Local Persistence (IndexedDB + File System Access API)
-// Stores Projects, Unified File-Based Blocks (.json + .js), and WAV Audio Blobs,
-// with real-time disk sync whenever a PC local folder is connected.
+// Stores Projects, Unified File-Based Blocks (.json + .js), and WAV Audio Blobs
+// strictly locally (browser storage + real-time PC local folder sync).
+// No sample blocks or projects are bundled or fetched from the web.
 // ============================================================================
 
 import { mergePresetFiles } from "../blocks/presets.js";
@@ -90,62 +91,8 @@ async function writeRawState(state) {
   return saved;
 }
 
-async function fetchRepoSeedData() {
-  try {
-    const mRes = await fetch("./data/manifest.json", { cache: "no-cache" });
-    if (!mRes.ok) return null;
-    const manifest = await mRes.json();
-    const projects = {};
-    const presets = {};
-
-    await Promise.all(
-      (manifest.projects || []).map(async (id) => {
-        try {
-          const r = await fetch(`./data/projects/${encodeURIComponent(id)}.json`, { cache: "no-cache" });
-          if (r.ok) {
-            const p = await r.json();
-            if (p && p.id) projects[p.id] = p;
-          }
-        } catch {}
-      })
-    );
-
-    await Promise.all(
-      (manifest.blocks || []).map(async (id) => {
-        try {
-          const r = await fetch(`./data/blocks/${encodeURIComponent(id)}.json`, { cache: "no-cache" });
-          if (!r.ok) return;
-          const meta = await r.json();
-          if (!meta || !meta.id) return;
-
-          let jsText = null;
-          if (meta.kind !== "group") {
-            const jsName = meta.codeFile || `${meta.id}.js`;
-            try {
-              const jr = await fetch(`./data/blocks/${encodeURIComponent(jsName)}`, { cache: "no-cache" });
-              if (jr.ok) jsText = await jr.text();
-            } catch {}
-          }
-          presets[meta.id] = mergePresetFiles(meta, jsText);
-        } catch {}
-      })
-    );
-
-    return { projects, presets };
-  } catch {
-    return null;
-  }
-}
-
-function migrateLegacyPreset(preset, seedPresets) {
+function normalizePreset(preset) {
   const clean = mergePresetFiles(preset);
-  if (clean.kind !== "group" && !clean.code) {
-    const fallbackId = preset.baseBuiltinId || preset.id;
-    const seed = seedPresets && seedPresets[fallbackId];
-    if (seed && seed.code) {
-      clean.code = seed.code;
-    }
-  }
   delete clean.baseBuiltinId;
   delete clean.source;
   return clean;
@@ -171,57 +118,29 @@ export class StudioStore {
   constructor() {
     this.projects = {};
     this.presets = {};
-    this.seedPresets = {};
     this.audioMeta = {}; // audioId -> { id, name }
-    this.activeProjectId = "thin-film-156";
+    this.activeProjectId = "project-1";
     this.localFs = new LocalFolderBridge();
   }
 
   async init() {
     const saved = await readRawState();
-    const repoSeed = await fetchRepoSeedData();
-    const seedPresets = (repoSeed && repoSeed.presets) || {};
-    this.seedPresets = seedPresets;
 
     const mergedPresets = {};
     const savedPresetMap = saved && (saved.presets || saved.customPresets);
-
-    if (!saved || (saved.version || 0) < STATE_SCHEMA_VERSION) {
-      // Initial launch or migrating from pre-v3 (when some blocks were built-in):
-      // seed all repo file-based blocks first, then overlay user's saved blocks.
-      for (const [id, p] of Object.entries(seedPresets)) {
-        mergedPresets[id] = JSON.parse(JSON.stringify(p));
-      }
-      if (savedPresetMap && typeof savedPresetMap === "object") {
-        for (const [id, p] of Object.entries(savedPresetMap)) {
-          if (p && p.id) {
-            mergedPresets[id] = migrateLegacyPreset(p, seedPresets);
-          }
-        }
-      }
-    } else if (savedPresetMap && typeof savedPresetMap === "object") {
+    if (savedPresetMap && typeof savedPresetMap === "object") {
       for (const [id, p] of Object.entries(savedPresetMap)) {
         if (p && p.id) {
-          mergedPresets[id] = migrateLegacyPreset(p, seedPresets);
-        }
-      }
-      if (Object.keys(mergedPresets).length === 0) {
-        for (const [id, p] of Object.entries(seedPresets)) {
-          mergedPresets[id] = JSON.parse(JSON.stringify(p));
+          mergedPresets[id] = normalizePreset(p);
         }
       }
     }
-
     this.presets = mergedPresets;
 
     const mergedProjects = {};
     if (saved && saved.projects && Object.keys(saved.projects).length > 0) {
       for (const [id, proj] of Object.entries(saved.projects)) {
         if (proj && proj.id) mergedProjects[id] = ensureAudioTrack(proj);
-      }
-    } else if (repoSeed && repoSeed.projects && Object.keys(repoSeed.projects).length > 0) {
-      for (const [id, proj] of Object.entries(repoSeed.projects)) {
-        mergedProjects[id] = ensureAudioTrack(proj);
       }
     } else {
       const defProj = createDefaultProjectData();
@@ -231,8 +150,6 @@ export class StudioStore {
 
     if (saved && saved.activeProjectId && this.projects[saved.activeProjectId]) {
       this.activeProjectId = saved.activeProjectId;
-    } else if (this.projects["thin-film-156"]) {
-      this.activeProjectId = "thin-film-156";
     } else {
       this.activeProjectId = Object.keys(this.projects)[0];
     }
@@ -284,7 +201,7 @@ export class StudioStore {
 
     const loadedPresetIds = new Set();
     for (const [id, p] of Object.entries(loaded.presets)) {
-      this.presets[id] = migrateLegacyPreset(p, this.seedPresets);
+      this.presets[id] = normalizePreset(p);
       if (!loaded.legacyPresetIds.has(id)) {
         loadedPresetIds.add(id);
       }
@@ -294,6 +211,22 @@ export class StudioStore {
     for (const [id, proj] of Object.entries(loaded.projects)) {
       this.projects[id] = ensureAudioTrack(proj);
       loadedProjectIds.add(id);
+    }
+
+    // If the folder had real projects and browser only had the untouched blank placeholder, switch to folder's project
+    if (
+      loadedProjectIds.size > 0 &&
+      !loadedProjectIds.has(this.activeProjectId) &&
+      this.activeProjectId === "project-1"
+    ) {
+      const placeholder = this.projects["project-1"];
+      const isPlaceholderEmpty =
+        placeholder &&
+        (placeholder.tracks || []).every((tr) => !tr.blocks || tr.blocks.length === 0);
+      if (isPlaceholderEmpty) {
+        delete this.projects["project-1"];
+        this.activeProjectId = Array.from(loadedProjectIds)[0];
+      }
     }
 
     await this._ingestAudioFiles(loaded.audioFiles, onAudioFile);
@@ -319,13 +252,11 @@ export class StudioStore {
     }
     const loaded = await this.localFs.readAll();
 
-    if (Object.keys(loaded.presets).length > 0) {
-      const nextPresets = {};
-      for (const [id, p] of Object.entries(loaded.presets)) {
-        nextPresets[id] = migrateLegacyPreset(p, this.seedPresets);
-      }
-      this.presets = nextPresets;
+    const nextPresets = {};
+    for (const [id, p] of Object.entries(loaded.presets)) {
+      nextPresets[id] = normalizePreset(p);
     }
+    this.presets = nextPresets;
 
     if (Object.keys(loaded.projects).length > 0) {
       const nextProjects = {};
@@ -379,7 +310,7 @@ export class StudioStore {
   }
 
   async putPreset(presetData) {
-    const clean = migrateLegacyPreset(presetData, this.seedPresets);
+    const clean = normalizePreset(presetData);
     this.presets[clean.id] = clean;
     if (this.localFs.connected) {
       try {
