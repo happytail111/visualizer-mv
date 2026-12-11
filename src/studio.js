@@ -6,6 +6,7 @@ import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
 import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
 import { createProject } from "./project.js";
+import { MARBLE_MATERIAL, MARBLE_MATERIAL_DEFAULTS } from "./blocks/index.js";
 
 function initDawStudio() {
   const stageWrap = document.getElementById("stage-wrap");
@@ -403,6 +404,87 @@ function initDawStudio() {
     ui.isPlaying = !ui.isPlaying;
     updatePlayButton();
   });
+
+  // --- Live Material Tuning Panel ---
+  const matToggle = document.getElementById("mat-toggle");
+  const matPanel = document.getElementById("mat-panel");
+  const matSlidersEl = document.getElementById("mat-sliders");
+  const matResetBtn = document.getElementById("mat-reset");
+  const matCopyBtn = document.getElementById("mat-copy");
+
+  const MAT_SPECS = [
+    { key: "transparency", label: "透明感", min: 0.0, max: 0.9, step: 0.02 },
+    { key: "innerGlow", label: "内側発光", min: 0.0, max: 1.5, step: 0.02 },
+    { key: "cloudiness", label: "白濁", min: 0.0, max: 1.0, step: 0.02 },
+    { key: "swirlContrast", label: "模様の濃さ", min: 0.2, max: 1.5, step: 0.02 },
+    { key: "gloss", label: "艶", min: 0.0, max: 1.5, step: 0.02 },
+    { key: "distortion", label: "歪み", min: 0.0, max: 0.55, step: 0.01 },
+    { key: "flowSpeed", label: "模様速度", min: 0.0, max: 0.8, step: 0.02 },
+  ];
+
+  function renderMaterialSliders() {
+    matSlidersEl.innerHTML = "";
+    MAT_SPECS.forEach((spec) => {
+      const wrap = document.createElement("label");
+      wrap.className = "block space-y-0.5";
+
+      const head = document.createElement("div");
+      head.className = "flex items-center justify-between text-[11px] font-mono";
+
+      const name = document.createElement("span");
+      name.className = "text-[#525250]";
+      name.textContent = spec.label;
+
+      const valSpan = document.createElement("span");
+      valSpan.className = "tabular-nums text-[#111114] font-semibold";
+      valSpan.textContent = Number(MARBLE_MATERIAL[spec.key]).toFixed(2);
+
+      head.append(name, valSpan);
+
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = String(spec.min);
+      input.max = String(spec.max);
+      input.step = String(spec.step);
+      input.value = String(MARBLE_MATERIAL[spec.key]);
+      input.className = "w-full accent-[#111114]";
+      input.addEventListener("input", () => {
+        const v = Number(input.value);
+        MARBLE_MATERIAL[spec.key] = v;
+        valSpan.textContent = v.toFixed(2);
+        renderAtFrame(Math.round(ui.floatFrame));
+      });
+
+      wrap.append(head, input);
+      matSlidersEl.appendChild(wrap);
+    });
+  }
+
+  matToggle.addEventListener("click", () => {
+    const hidden = matPanel.classList.toggle("hidden");
+    matToggle.setAttribute("aria-expanded", String(!hidden));
+  });
+
+  matResetBtn.addEventListener("click", () => {
+    Object.assign(MARBLE_MATERIAL, MARBLE_MATERIAL_DEFAULTS);
+    renderMaterialSliders();
+    renderAtFrame(Math.round(ui.floatFrame));
+  });
+
+  matCopyBtn.addEventListener("click", async () => {
+    const text = JSON.stringify(MARBLE_MATERIAL, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      matCopyBtn.textContent = "COPIED";
+      setTimeout(() => {
+        matCopyBtn.textContent = "COPY";
+      }, 1200);
+    } catch {
+      window.prompt("Material JSON:", text);
+    }
+  });
+
+  renderMaterialSliders();
 
   window.addEventListener("resize", resize);
 
