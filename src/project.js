@@ -1,12 +1,12 @@
 // ============================================================================
-// src/project.js — Active MV Project File (Grotesque Thin-Film Specimens)
+// src/project.js — Active MV Project File (Uncanny Toy / Clown Optical Discs)
 // ============================================================================
 
 import { thinFilmOrb } from "./blocks/thinFilmOrb.js";
 
 export function createProject() {
   return {
-    title: "GROTESQUE SPECIMENS",
+    title: "PLAYROOM OPTICS",
     bpm: 120,
     beats: 32,
     aspect: "16:9",
@@ -19,12 +19,12 @@ export function createProject() {
         blocks: [
           {
             id: "tf-01",
-            name: "G01",
+            name: "T01",
             startBeat: 0.5,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#6B2436",
+            color: "#F2293A",
             fn: thinFilmOrb({
               pos: [-0.1, 0.04, 0.4],
               radius: 0.94,
@@ -42,12 +42,12 @@ export function createProject() {
         blocks: [
           {
             id: "tf-02",
-            name: "G02",
+            name: "T02",
             startBeat: 5,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#556E2A",
+            color: "#1F5BFF",
             fn: thinFilmOrb({
               pos: [-2.42, -0.42, -0.1],
               radius: 0.69,
@@ -59,12 +59,12 @@ export function createProject() {
           },
           {
             id: "tf-05",
-            name: "G05",
+            name: "T05",
             startBeat: 20,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#3F2142",
+            color: "#18C4F0",
             fn: thinFilmOrb({
               pos: [-1.82, 1.2, 0.1],
               radius: 0.52,
@@ -82,12 +82,12 @@ export function createProject() {
         blocks: [
           {
             id: "tf-03",
-            name: "G03",
+            name: "T03",
             startBeat: 10,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#1F524A",
+            color: "#FF4D94",
             fn: thinFilmOrb({
               pos: [2.22, 0.68, 0.0],
               radius: 0.77,
@@ -105,12 +105,12 @@ export function createProject() {
         blocks: [
           {
             id: "tf-04",
-            name: "G04",
+            name: "T04",
             startBeat: 15,
             durationBeats: 3,
             mode: "3d",
             sticky: true,
-            color: "#86222B",
+            color: "#FF6B1A",
             fn: thinFilmOrb({
               pos: [1.56, -1.1, 0.2],
               radius: 0.60,
