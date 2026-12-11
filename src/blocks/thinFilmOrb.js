@@ -4,16 +4,16 @@
 import { constrain, easeOutExpo } from "../engine/p5lite.js";
 
 export const THIN_FILM_PARAMS = {
-  saturation: 1.8,      // 0.00 .. 4.00
+  saturation: 2.4,      // 0.00 .. 4.00
   spectrumShift: 0.01,  // -1.00 .. 1.00
-  spectrumSpread: 0.9,  // 0.00 .. 5.00
-  colorStrength: 1.02,  // 0.00 .. 2.50
-  centerWhite: 0.9,     // 0.00 .. 2.50
-  rimStrength: 0.52,    // 0.00 .. 2.00
-  sheen: 0.78,          // 0.00 .. 2.50
-  transparency: 0.42,   // 0.00 .. 1.00
+  spectrumSpread: 0.75, // 0.00 .. 5.00
+  colorStrength: 1.04,  // 0.00 .. 2.50
+  centerWhite: 1.36,    // 0.00 .. 2.50
+  rimStrength: 0.46,    // 0.00 .. 2.00
+  sheen: 0.82,          // 0.00 .. 2.50
+  transparency: 0.16,   // 0.00 .. 1.00
   grain: 0.0,           // 0.000 .. 0.150
-  flowSpeed: 0.8,       // 0.00 .. 3.00
+  flowSpeed: 1.2,       // 0.00 .. 3.00
 };
 
 export const THIN_FILM_DEFAULTS = { ...THIN_FILM_PARAMS };

@@ -10,7 +10,7 @@ export function createProject() {
     bpm: 120,
     beats: 32,
     aspect: "16:9",
-    background: "#FFFFFF",
+    background: "#000000",
     seed: 20260412,
     tracks: [
       {
