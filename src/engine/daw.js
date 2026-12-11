@@ -92,6 +92,13 @@ export class DawEngine {
     this.aspect = project.aspect || "16:9";
     this.background = project.background || "#000000";
     this.seed = project.seed || 20260412;
+    this.loopEnabled = Boolean(project.loopEnabled);
+    this.loopStartBeat =
+      project.loopStartBeat !== undefined ? Math.max(0, Number(project.loopStartBeat)) : 0;
+    this.loopEndBeat =
+      project.loopEndBeat !== undefined
+        ? Math.min(this.totalBeats, Math.max(this.loopStartBeat + 0.25, Number(project.loopEndBeat)))
+        : Math.min(this.totalBeats, 16);
 
     this.tracks = (project.tracks || []).map((tr) => ({
       mute: false,
@@ -99,12 +106,19 @@ export class DawEngine {
       ...tr,
       blocks: (tr.blocks || []).map((b) => ({
         enabled: true,
-        mode: "2d", // "acc" | "2d" | "3d" | "hybrid" | "fx"
+        mode: "2d", // "acc" | "2d" | "3d" | "hybrid" | "fx" | "audio"
         sticky: false,
         params: {},
         ...b,
       })),
     }));
+  }
+
+  setLoopRange(startBeat, endBeat) {
+    const s = Math.max(0, Math.min(this.totalBeats - 0.25, Number(startBeat) || 0));
+    const e = Math.max(s + 0.25, Math.min(this.totalBeats, Number(endBeat) || this.totalBeats));
+    this.loopStartBeat = +s.toFixed(4);
+    this.loopEndBeat = +e.toFixed(4);
   }
 
   get duration() {
@@ -308,6 +322,9 @@ export class DawEngine {
       aspect: this.aspect,
       background: this.background,
       seed: this.seed,
+      loopEnabled: Boolean(this.loopEnabled),
+      loopStartBeat: this.loopStartBeat,
+      loopEndBeat: this.loopEndBeat,
       updatedAt: new Date().toISOString(),
       tracks: this.tracks.map((tr) => ({
         id: tr.id,

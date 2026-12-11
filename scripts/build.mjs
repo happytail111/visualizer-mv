@@ -29,6 +29,12 @@ async function build() {
   await bundle.close();
 
   fs.copyFileSync(path.join(rootDir, "src/index.html"), path.join(docsDir, "index.html"));
+  if (fs.existsSync(path.join(rootDir, "src/manifest.webmanifest"))) {
+    fs.copyFileSync(
+      path.join(rootDir, "src/manifest.webmanifest"),
+      path.join(docsDir, "manifest.webmanifest")
+    );
+  }
   fs.writeFileSync(path.join(docsDir, ".nojekyll"), "", "utf8");
 
   const dataSrc = path.join(rootDir, "data");

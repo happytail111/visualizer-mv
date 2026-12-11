@@ -1,12 +1,11 @@
 // ============================================================================
-// src/studio.js — Visualizer Tool Runtime
-// - PC NLE Layout: Top-left preview, Right sidebar, Bottom tracks
-// - Track Add / Delete (Visual + WAV Audio)
-// - Drag & drop move (single + multi-select, cross-track) & edge resize
-// - Multi-select (Shift/Cmd+Click & marquee box) + Copy/Paste (Cmd/Ctrl+C/V)
-// - Group multiple blocks into 1 reusable decoupled Block Preset
-// - Playhead-synced Web Audio WAV tracks + waveforms
-// - Real-time local saving (IndexedDB + File System Access API folder sync)
+// src/studio.js — Visualizer Tool Runtime (Ableton Live-Inspired NLE/DAW)
+// - No top bar · Full-viewport resizable splitters (PC)
+// - Centered SVG icon transport (Rewind / Play-Pause / Loop)
+// - Ableton Live-style Loop Brace (drag start/end/body, toggle L)
+// - Ableton Live-style Timeline Zoom & Pan (vertical-drag ruler, Ctrl+wheel, +/-)
+// - Ableton Live-style Folder Browser grouped by origin project + WAV folder
+// - Track add/delete, drag move/resize, multi-select, copy/paste, group save
 // ============================================================================
 
 import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
@@ -17,6 +16,11 @@ import { createBlankProjectData } from "./project.js";
 import { hydrateProject, resolvePresetRunner, slugifyId } from "./blocks/presets.js";
 import { StudioStore } from "./storage/store.js";
 import { isLocalFsSupported } from "./storage/localFs.js";
+
+const PLAY_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M4.2 2.8L13.2 8L4.2 13.2V2.8Z"/></svg>`;
+const PAUSE_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3" width="3.2" height="10" rx="0.8"/><rect x="9.3" y="3" width="3.2" height="10" rx="0.8"/></svg>`;
+const LAYOUT_STORAGE_KEY = "vt-pane-layout-v1";
+const TRACK_HEAD_W = 164;
 
 function downloadJson(filename, obj) {
   const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], {
@@ -49,8 +53,9 @@ function attachRunner(block, preset) {
 
 async function initDawStudio() {
   // --- DOM References ---
-  const headerProjectTitle = document.getElementById("header-project-title");
   const saveStatusEl = document.getElementById("save-status");
+  const splitV = document.getElementById("split-v");
+  const splitH = document.getElementById("split-h");
 
   const stageWrap = document.getElementById("stage-wrap");
   const stageBox = document.getElementById("stage-box");
@@ -60,9 +65,11 @@ async function initDawStudio() {
 
   const playBtn = document.getElementById("play-btn");
   const rewindBtn = document.getElementById("rewind-btn");
+  const loopBtn = document.getElementById("loop-btn");
   const bpmMinus = document.getElementById("bpm-minus");
   const bpmInput = document.getElementById("bpm-input");
   const bpmPlus = document.getElementById("bpm-plus");
+  const pasteBtn = document.getElementById("paste-btn");
   const timeLabel = document.getElementById("time-label");
   const runtimeErrorEl = document.getElementById("runtime-error");
 
@@ -74,16 +81,23 @@ async function initDawStudio() {
   const fsExitBtn = document.getElementById("fs-exit-btn");
 
   const paneTimeline = document.getElementById("pane-timeline");
-  const addVTrackBtn = document.getElementById("add-vtrack-btn");
-  const addATrackBtn = document.getElementById("add-atrack-btn");
-  const pasteBtn = document.getElementById("paste-btn");
-  const snapSelect = document.getElementById("snap-select");
+  const dawScrollXY = document.getElementById("daw-scroll-xy");
+  const dawRulerCol = document.getElementById("daw-ruler-col");
+  const dawLoopLane = document.getElementById("daw-loop-lane");
+  const dawLoopBrace = document.getElementById("daw-loop-brace");
   const dawRuler = document.getElementById("daw-ruler");
   const dawTracksContainer = document.getElementById("daw-tracks-container");
   const dawTracksEl = document.getElementById("daw-tracks");
   const dawMarquee = document.getElementById("daw-marquee");
   const dawPlayhead = document.getElementById("daw-playhead");
-  const dawTimelineCol = document.getElementById("daw-timeline-col");
+
+  const addVTrackBtn = document.getElementById("add-vtrack-btn");
+  const addATrackBtn = document.getElementById("add-atrack-btn");
+  const snapSelect = document.getElementById("snap-select");
+  const zoomLabel = document.getElementById("zoom-label");
+  const zoomOutBtn = document.getElementById("zoom-out-btn");
+  const zoomFitBtn = document.getElementById("zoom-fit-btn");
+  const zoomInBtn = document.getElementById("zoom-in-btn");
 
   const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
   const tabPanels = {
@@ -92,7 +106,7 @@ async function initDawStudio() {
     files: document.getElementById("tab-files"),
   };
 
-  // Inspect Tab (Empty / Multi / Single)
+  // Inspect Tab
   const inspEmpty = document.getElementById("insp-empty");
   const inspGoBlocks = document.getElementById("insp-go-blocks");
   const inspMulti = document.getElementById("insp-multi");
@@ -118,13 +132,13 @@ async function initDawStudio() {
   const paramCopyBtn = document.getElementById("param-copy");
   const paramSlidersEl = document.getElementById("param-sliders");
 
-  // Blocks & WAV Tab
+  // Browser Tab
+  const browserSearch = document.getElementById("browser-search");
+  const browserTreeEl = document.getElementById("browser-tree");
   const blockImportInput = document.getElementById("block-import-input");
-  const presetListEl = document.getElementById("preset-list");
   const wavImportInput = document.getElementById("wav-import-input");
-  const audioListEl = document.getElementById("audio-list");
 
-  // Files & Local Folder Tab
+  // Files Tab
   const localFsBadge = document.getElementById("local-fs-badge");
   const localFsConnect = document.getElementById("local-fs-connect");
   const localFsDisconnect = document.getElementById("local-fs-disconnect");
@@ -139,6 +153,32 @@ async function initDawStudio() {
   const projExportBtn = document.getElementById("proj-export-btn");
   const projImportInput = document.getElementById("proj-import-input");
   const projIoStatus = document.getElementById("proj-io-status");
+
+  // --- Restore Saved Splitter Layout ---
+  function loadPaneLayout() {
+    try {
+      const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+      if (!raw) return;
+      const { sidebarW, timelineH } = JSON.parse(raw);
+      if (sidebarW >= 220 && sidebarW <= 640) {
+        document.documentElement.style.setProperty("--sidebar-w", `${Math.round(sidebarW)}px`);
+      }
+      if (timelineH >= 150 && timelineH <= 640) {
+        document.documentElement.style.setProperty("--timeline-h", `${Math.round(timelineH)}px`);
+      }
+    } catch {}
+  }
+
+  function savePaneLayout() {
+    try {
+      const st = getComputedStyle(document.documentElement);
+      const sidebarW = parseFloat(st.getPropertyValue("--sidebar-w")) || 344;
+      const timelineH = parseFloat(st.getPropertyValue("--timeline-h")) || 268;
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ sidebarW, timelineH }));
+    } catch {}
+  }
+
+  loadPaneLayout();
 
   // --- Initialize Storage, Audio Engine & Active Project ---
   const store = new StudioStore();
@@ -168,10 +208,15 @@ async function initDawStudio() {
     fsHudTimer: null,
     activeTab: "inspect",
     selectedBlockIds: new Set(),
-    clipboard: [], // [{ blockData, trackOffset, beatOffset, kind }]
-    isScrubbing: false,
+    clipboard: [],
+    collapsedFolders: new Set(),
+    browserFilter: "",
+    zoom: 1.0,
     drag: null,
+    loopDrag: null,
+    rulerDrag: null,
     marquee: null,
+    splitDrag: null,
     cssW: 360,
     cssH: 202,
     dpr: 1,
@@ -202,6 +247,228 @@ async function initDawStudio() {
   });
 
   stageBox.style.backgroundColor = daw.background;
+
+  // --- Draggable Splitters (PC) ---
+  function bindSplitter(el, axis) {
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      el.classList.add("is-dragging");
+      el.setPointerCapture(e.pointerId);
+      ui.splitDrag = { pointerId: e.pointerId, axis, el };
+    });
+    el.addEventListener("pointermove", (e) => {
+      const sd = ui.splitDrag;
+      if (!sd || sd.pointerId !== e.pointerId || sd.axis !== axis) return;
+      if (axis === "v") {
+        const maxW = Math.max(260, Math.min(620, window.innerWidth - 320));
+        const nextW = Math.max(240, Math.min(maxW, window.innerWidth - e.clientX - 12));
+        document.documentElement.style.setProperty("--sidebar-w", `${Math.round(nextW)}px`);
+      } else {
+        const maxH = Math.max(180, Math.min(window.innerHeight - 240, window.innerHeight * 0.68));
+        const nextH = Math.max(150, Math.min(maxH, window.innerHeight - e.clientY - 12));
+        document.documentElement.style.setProperty("--timeline-h", `${Math.round(nextH)}px`);
+      }
+      resize();
+    });
+    const end = (e) => {
+      const sd = ui.splitDrag;
+      if (!sd || sd.pointerId !== e.pointerId) return;
+      sd.el.classList.remove("is-dragging");
+      ui.splitDrag = null;
+      savePaneLayout();
+      resize();
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+
+  bindSplitter(splitV, "v");
+  bindSplitter(splitH, "h");
+
+  // --- Timeline Zoom & Pan (Ableton Live Style) ---
+  function getTimelineViewportWidth() {
+    return Math.max(200, dawScrollXY.clientWidth - TRACK_HEAD_W);
+  }
+
+  function applyTimelineZoom(nextZoom, anchorClientX = null) {
+    const clamped = Math.max(1.0, Math.min(16.0, Number(nextZoom) || 1.0));
+    const viewW = getTimelineViewportWidth();
+    const prevInnerW = Math.max(viewW, viewW * ui.zoom);
+
+    let anchorFrac = 0;
+    let offsetInView = 0;
+    if (anchorClientX !== null) {
+      const scrollRect = dawScrollXY.getBoundingClientRect();
+      offsetInView = Math.max(0, Math.min(viewW, anchorClientX - (scrollRect.left + TRACK_HEAD_W)));
+      anchorFrac = (dawScrollXY.scrollLeft + offsetInView) / prevInnerW;
+    }
+
+    ui.zoom = clamped;
+    const nextInnerW = Math.round(viewW * ui.zoom);
+    document.documentElement.style.setProperty("--tl-inner-w", `${nextInnerW}px`);
+    zoomLabel.textContent = `${Math.round(ui.zoom * 100)}%`;
+
+    if (anchorClientX !== null) {
+      dawScrollXY.scrollLeft = Math.max(0, anchorFrac * nextInnerW - offsetInView);
+    } else if (ui.zoom === 1.0) {
+      dawScrollXY.scrollLeft = 0;
+    }
+
+    renderDawRuler();
+    renderLoopBrace();
+  }
+
+  zoomInBtn.addEventListener("click", () => applyTimelineZoom(ui.zoom * 1.5));
+  zoomOutBtn.addEventListener("click", () => applyTimelineZoom(ui.zoom / 1.5));
+  zoomFitBtn.addEventListener("click", () => applyTimelineZoom(1.0));
+
+  // Trackpad pinch / Ctrl+Wheel / Alt+Wheel zoom anywhere in timeline
+  dawScrollXY.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        e.preventDefault();
+        const factor = Math.exp(-e.deltaY * 0.006);
+        applyTimelineZoom(ui.zoom * factor, e.clientX);
+      }
+    },
+    { passive: false }
+  );
+
+  // Ableton Live Vertical-Drag Zoom + Horizontal Pan on Bar Ruler
+  dawRuler.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    dawRuler.setPointerCapture(e.pointerId);
+    ui.rulerDrag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origZoom: ui.zoom,
+      origScrollLeft: dawScrollXY.scrollLeft,
+      dragged: false,
+    };
+  });
+
+  dawRuler.addEventListener("pointermove", (e) => {
+    const rd = ui.rulerDrag;
+    if (!rd || rd.pointerId !== e.pointerId) return;
+    const dx = e.clientX - rd.startX;
+    const dy = e.clientY - rd.startY;
+    if (!rd.dragged && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+    rd.dragged = true;
+
+    // Vertical drag down = zoom in, up = zoom out (Ableton Live magnifying ruler)
+    const nextZoom = rd.origZoom * Math.exp(dy * 0.014);
+    applyTimelineZoom(nextZoom, rd.startX);
+
+    // Horizontal drag pans timeline smoothly
+    if (Math.abs(dx) > 2) {
+      dawScrollXY.scrollLeft = Math.max(0, dawScrollXY.scrollLeft - e.movementX);
+    }
+  });
+
+  const endRulerDrag = (e) => {
+    const rd = ui.rulerDrag;
+    if (!rd || rd.pointerId !== e.pointerId) return;
+    ui.rulerDrag = null;
+    if (!rd.dragged) {
+      scrubFromClientX(e.clientX);
+    }
+  };
+  dawRuler.addEventListener("pointerup", endRulerDrag);
+  dawRuler.addEventListener("pointercancel", endRulerDrag);
+
+  // --- Ableton Live Loop Brace ---
+  function updateLoopButtonUi() {
+    if (daw.loopEnabled) {
+      loopBtn.className =
+        "w-8 h-8 rounded bg-[#1A1A1D] hover:bg-[#323236] text-white flex items-center justify-center";
+    } else {
+      loopBtn.className =
+        "w-8 h-8 rounded bg-[#F2F2EE] hover:bg-[#E6E6E1] text-[#6B6B68] flex items-center justify-center";
+    }
+  }
+
+  function renderLoopBrace() {
+    const leftPct = (daw.loopStartBeat / daw.totalBeats) * 100;
+    const widthPct = Math.max(0.5, ((daw.loopEndBeat - daw.loopStartBeat) / daw.totalBeats) * 100);
+    dawLoopBrace.style.left = `${leftPct}%`;
+    dawLoopBrace.style.width = `${widthPct}%`;
+    dawLoopBrace.classList.toggle("loop-on", daw.loopEnabled);
+    dawLoopBrace.classList.toggle("loop-off", !daw.loopEnabled);
+    updateLoopButtonUi();
+  }
+
+  function toggleLoop() {
+    daw.loopEnabled = !daw.loopEnabled;
+    renderLoopBrace();
+    scheduleSave();
+  }
+
+  loopBtn.addEventListener("click", toggleLoop);
+  dawLoopBrace.addEventListener("dblclick", (e) => {
+    e.stopPropagation();
+    toggleLoop();
+  });
+
+  dawLoopBrace.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const handle = e.target.dataset && e.target.dataset.loopHandle;
+    const mode = handle === "left" ? "left" : handle === "right" ? "right" : "move";
+    const laneRect = dawLoopLane.getBoundingClientRect();
+    dawLoopBrace.setPointerCapture(e.pointerId);
+    ui.loopDrag = {
+      pointerId: e.pointerId,
+      mode,
+      startX: e.clientX,
+      laneWidth: Math.max(40, laneRect.width),
+      origStart: daw.loopStartBeat,
+      origEnd: daw.loopEndBeat,
+      moved: false,
+    };
+  });
+
+  dawLoopBrace.addEventListener("pointermove", (e) => {
+    const ld = ui.loopDrag;
+    if (!ld || ld.pointerId !== e.pointerId) return;
+    const dx = e.clientX - ld.startX;
+    if (!ld.moved && Math.abs(dx) < 2) return;
+    ld.moved = true;
+
+    const deltaBeats = (dx / ld.laneWidth) * daw.totalBeats;
+    const minLen = Math.max(0.25, getSnapStep() || 0.25);
+
+    if (ld.mode === "move") {
+      const len = ld.origEnd - ld.origStart;
+      const nextStart = Math.max(0, Math.min(daw.totalBeats - len, snapBeat(ld.origStart + deltaBeats)));
+      daw.setLoopRange(nextStart, nextStart + len);
+    } else if (ld.mode === "left") {
+      const nextStart = Math.max(0, Math.min(ld.origEnd - minLen, snapBeat(ld.origStart + deltaBeats)));
+      daw.setLoopRange(nextStart, ld.origEnd);
+    } else if (ld.mode === "right") {
+      const nextEnd = Math.max(ld.origStart + minLen, Math.min(daw.totalBeats, snapBeat(ld.origEnd + deltaBeats)));
+      daw.setLoopRange(ld.origStart, nextEnd);
+    }
+
+    renderLoopBrace();
+  });
+
+  const endLoopDrag = (e) => {
+    const ld = ui.loopDrag;
+    if (!ld || ld.pointerId !== e.pointerId) return;
+    ui.loopDrag = null;
+    if (ld.moved) {
+      scheduleSave();
+    }
+  };
+  dawLoopBrace.addEventListener("pointerup", endLoopDrag);
+  dawLoopBrace.addEventListener("pointercancel", endLoopDrag);
+
+  dawLoopLane.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("#daw-loop-brace")) return;
+    scrubFromClientX(e.clientX);
+  });
 
   // --- Selection Helpers ---
   function getSelectedEntries() {
@@ -241,7 +508,7 @@ async function initDawStudio() {
 
   function formatSavedLabel() {
     if (store.localFs.connected) {
-      return `ローカル保存: ${store.localFs.folderName}`;
+      return `ローカル: ${store.localFs.folderName}`;
     }
     return "保存済み";
   }
@@ -343,7 +610,6 @@ async function initDawStudio() {
     threeRegistry.disposeAll();
     const { project: hydrated, errors } = hydrateProject(projectData, store.presets);
     daw.loadProject(hydrated);
-    headerProjectTitle.textContent = daw.title;
     stageBox.style.backgroundColor = daw.background;
     bpmInput.value = String(daw.bpm);
     timeline.setDuration(daw.duration);
@@ -355,11 +621,10 @@ async function initDawStudio() {
         break;
       }
     }
-    renderDawRuler();
+    applyTimelineZoom(1.0);
     renderDawTracks();
     renderInspector();
-    renderPresetList();
-    renderAudioList();
+    renderBrowserTree();
     renderProjectPanel();
     renderAtFrame(0);
     if (errors.length > 0) {
@@ -408,8 +673,9 @@ async function initDawStudio() {
   bpmPlus.addEventListener("click", () => applyBpm(daw.bpm + 2));
 
   rewindBtn.addEventListener("click", () => {
-    ui.floatFrame = 0;
-    renderAtFrame(0);
+    const targetSec = daw.loopEnabled ? daw.beatToSec(daw.loopStartBeat) : 0;
+    ui.floatFrame = Math.round(targetSec * FPS);
+    renderAtFrame(ui.floatFrame);
     resyncAudioIfPlaying();
   });
 
@@ -448,7 +714,7 @@ async function initDawStudio() {
     });
 
     pasteBtn.classList.remove("hidden");
-    saveStatusEl.textContent = `${ui.clipboard.length}個をコピー`;
+    saveStatusEl.textContent = `${ui.clipboard.length}個コピー`;
     setTimeout(() => {
       if (saveStatusEl.textContent.endsWith("コピー")) {
         saveStatusEl.textContent = formatSavedLabel();
@@ -536,7 +802,7 @@ async function initDawStudio() {
     const name =
       forcedName !== null
         ? String(forcedName).trim()
-        : window.prompt("まとめたブロックの名前を入力してください", `グループブロック ${Object.keys(store.presets).length + 1}`);
+        : window.prompt("まとめたブロックの名前を入力してください", `グループ ${Object.keys(store.presets).length + 1}`);
     if (!name || !name.trim()) return null;
 
     const children = entries.map((e) => {
@@ -562,6 +828,8 @@ async function initDawStudio() {
       mode: "hybrid",
       color: "#435585",
       source: "custom",
+      originProjectId: daw.id,
+      originProjectTitle: daw.title,
       description: `${children.length}個のブロックをまとめたグループ (${groupDuration}拍)`,
       defaultDurationBeats: groupDuration,
       paramDefs: [],
@@ -571,7 +839,6 @@ async function initDawStudio() {
 
     await store.putPreset(groupPreset);
 
-    // Replace selected visual clips with the single unified grouped clip on the top-most selected track
     const anchorTrack = entries[0].track;
     for (const { track, block } of entries) {
       threeRegistry.disposeClip(block.id);
@@ -594,7 +861,7 @@ async function initDawStudio() {
     anchorTrack.blocks.push(groupClip);
 
     setSingleSelection(groupClip.id);
-    renderPresetList();
+    renderBrowserTree();
     renderDawTracks();
     renderInspector();
     invalidateAndRerender();
@@ -613,18 +880,51 @@ async function initDawStudio() {
   });
   multiGroupBtn.addEventListener("click", () => groupSelectedBlocks());
 
-  // --- DAW Ruler ---
+  // --- Dynamic Zoom-Aware DAW Bar Ruler ---
   function renderDawRuler() {
     dawRuler.innerHTML = "";
-    const bars = Math.max(1, Math.round(daw.totalBeats / 4));
-    const step = bars > 24 ? 4 : bars > 12 ? 2 : 1;
-    for (let i = 0; i <= bars; i++) {
+    const totalBeats = daw.totalBeats;
+    const bars = Math.max(1, Math.round(totalBeats / 4));
+    const innerW = Math.max(200, getTimelineViewportWidth() * ui.zoom);
+    const pxPerBeat = innerW / totalBeats;
+
+    // Choose subdivision dynamically based on zoom pixel density (like Ableton Live)
+    const showBeats = pxPerBeat >= 28;
+    const showHalfBeats = pxPerBeat >= 80;
+    const barLabelStep = pxPerBeat * 4 < 34 ? 2 : 1;
+
+    for (let b = 0; b <= totalBeats; b++) {
+      const isBar = b % 4 === 0;
+      if (!isBar && !showBeats) continue;
+
       const tick = document.createElement("div");
-      tick.className =
-        "absolute top-0 bottom-0 border-l border-[#E4E4E0] pl-1 text-[11px] tabular-nums text-[#8A8A86] select-none pointer-events-none flex items-center";
-      tick.style.left = `${(i / bars) * 100}%`;
-      if (i < bars && i % step === 0) tick.textContent = String(i + 1);
+      const leftPct = (b / totalBeats) * 100;
+      tick.style.left = `${leftPct}%`;
+
+      if (isBar) {
+        const barNum = b / 4 + 1;
+        tick.className =
+          "absolute top-0 bottom-0 border-l border-[#D6D6D0] pl-1 text-[11px] font-medium tabular-nums text-[#6B6B68] select-none pointer-events-none flex items-center";
+        if (b < totalBeats && (barNum - 1) % barLabelStep === 0) {
+          tick.textContent = String(barNum);
+        }
+      } else {
+        const barNum = Math.floor(b / 4) + 1;
+        const beatInBar = (b % 4) + 1;
+        tick.className =
+          "absolute bottom-0 h-3 border-l border-[#E8E8E4] pl-0.5 text-[9px] tabular-nums text-[#9A9A96] select-none pointer-events-none flex items-end";
+        if (pxPerBeat >= 44) {
+          tick.textContent = `${barNum}.${beatInBar}`;
+        }
+      }
       dawRuler.appendChild(tick);
+
+      if (showHalfBeats && b < totalBeats) {
+        const sub = document.createElement("div");
+        sub.className = "absolute bottom-0 h-1.5 border-l border-[#F0F0EC] pointer-events-none";
+        sub.style.left = `${((b + 0.5) / totalBeats) * 100}%`;
+        dawRuler.appendChild(sub);
+      }
     }
   }
 
@@ -731,7 +1031,7 @@ async function initDawStudio() {
           const audioId = `audio-${file.name}`;
           await audioEngine.decodeAndStore(audioId, buf, file.name);
           await store.saveAudioBlob(audioId, file.name, buf);
-          renderAudioList();
+          renderBrowserTree();
           placeAudioOnTrack(audioId, targetTrackId, dropBeat);
         } catch (err) {
           showRuntimeErrors([`WAV読み込み失敗 (${file.name}): ${err.message}`]);
@@ -746,7 +1046,7 @@ async function initDawStudio() {
             loadProjectIntoEngine(store.getActiveProject());
             projIoStatus.textContent = `プロジェクト読込: ${file.name}`;
           } else {
-            renderPresetList();
+            renderBrowserTree();
             placePresetOnTrack(res.id, targetTrackId, dropBeat);
             projIoStatus.textContent = `ブロック読込: ${file.name}`;
           }
@@ -777,7 +1077,7 @@ async function initDawStudio() {
     scheduleSave();
   }
 
-  // --- Pointer Dragging (Move single or multi-selection + Cross-track + Left/Right Edge Resize) ---
+  // --- Pointer Dragging Clips (Move single/multi + Cross-track + Resize) ---
   function startClipPointerDrag(e, track, blk, mode) {
     e.stopPropagation();
     e.preventDefault();
@@ -788,11 +1088,8 @@ async function initDawStudio() {
 
     const multiMod = e.shiftKey || e.metaKey || e.ctrlKey;
     if (mode === "move" && multiMod) {
-      if (ui.selectedBlockIds.has(blk.id)) {
-        ui.selectedBlockIds.delete(blk.id);
-      } else {
-        ui.selectedBlockIds.add(blk.id);
-      }
+      if (ui.selectedBlockIds.has(blk.id)) ui.selectedBlockIds.delete(blk.id);
+      else ui.selectedBlockIds.add(blk.id);
       renderDawTracks();
       renderInspector();
       return;
@@ -853,11 +1150,9 @@ async function initDawStudio() {
     const minDur = Math.max(0.25, getSnapStep() || 0.25);
 
     if (d.mode === "move") {
-      // Snap primary item, then apply exact delta to all selected items together
       const targetPrimaryStart = snapBeat(d.primary.origStartBeat + rawDeltaBeats);
       let delta = targetPrimaryStart - d.primary.origStartBeat;
 
-      // Clamp delta so no selected item escapes [0, totalBeats]
       for (const it of d.items) {
         if (it.origStartBeat + delta < 0) delta = -it.origStartBeat;
         if (it.origStartBeat + it.origDurationBeats + delta > daw.totalBeats) {
@@ -869,7 +1164,6 @@ async function initDawStudio() {
         it.block.startBeat = Math.max(0, +(it.origStartBeat + delta).toFixed(4));
       }
 
-      // Vertical cross-track move when dragging a single clip
       if (d.items.length === 1) {
         const it = d.primary;
         const lanes = dawTracksEl.querySelectorAll("[data-track-lane]");
@@ -958,9 +1252,9 @@ async function initDawStudio() {
       const row = document.createElement("div");
       row.className = "flex items-stretch border-b border-[#E4E4E0] last:border-b-0";
 
-      // Track Header
+      // Sticky Left Track Header
       const head = document.createElement("div");
-      head.className = `w-36 sm:w-44 shrink-0 px-2 py-1.5 border-r border-[#E4E4E0] flex items-center justify-between gap-1 ${
+      head.className = `daw-track-head px-2 py-1.5 flex items-center justify-between gap-1 ${
         isAudioTrack ? "bg-[#F3F8F5]" : "bg-[#FAFAF8]"
       }`;
 
@@ -1047,7 +1341,6 @@ async function initDawStudio() {
         lane.appendChild(gl);
       }
 
-      // Drop target for Presets, WAVs, and OS Files
       lane.addEventListener("dragover", (e) => {
         e.preventDefault();
         lane.classList.add("lane-drop-over");
@@ -1073,7 +1366,6 @@ async function initDawStudio() {
         }
       });
 
-      // Clips
       track.blocks.forEach((blk) => {
         const { startSec, durationSec, startBeat, durationBeats } = daw.getBlockTiming(blk);
         const clip = document.createElement("div");
@@ -1084,7 +1376,7 @@ async function initDawStudio() {
         clip.dataset.end = String(startSec + durationSec);
 
         const leftPct = (startBeat / daw.totalBeats) * 100;
-        const widthPct = Math.max(1.8, (durationBeats / daw.totalBeats) * 100);
+        const widthPct = Math.max(1.2, (durationBeats / daw.totalBeats) * 100);
         clip.style.left = `${leftPct}%`;
         clip.style.width = `${widthPct}%`;
         clip.style.backgroundColor = blk.color || (blk.mode === "audio" ? "#2E7D5B" : "#6A6382");
@@ -1094,7 +1386,7 @@ async function initDawStudio() {
           const entry = audioEngine.getMeta(blk.audioId);
           if (entry) {
             const wfCanvas = document.createElement("canvas");
-            wfCanvas.width = 240;
+            wfCanvas.width = 280;
             wfCanvas.height = 38;
             wfCanvas.className = "absolute inset-0 w-full h-full pointer-events-none opacity-85";
             drawClipWaveform(wfCanvas, entry, Number(blk.trimStartSec || 0), durationSec);
@@ -1228,16 +1520,11 @@ async function initDawStudio() {
     const curX = e.clientX - cRect.left;
     const curY = e.clientY - cRect.top;
 
-    const left = Math.min(m.startX, curX);
-    const top = Math.min(m.startY, curY);
-    const width = Math.abs(curX - m.startX);
-    const height = Math.abs(curY - m.startY);
-
     dawMarquee.classList.remove("hidden");
-    dawMarquee.style.left = `${left}px`;
-    dawMarquee.style.top = `${top}px`;
-    dawMarquee.style.width = `${width}px`;
-    dawMarquee.style.height = `${height}px`;
+    dawMarquee.style.left = `${Math.min(m.startX, curX)}px`;
+    dawMarquee.style.top = `${Math.min(m.startY, curY)}px`;
+    dawMarquee.style.width = `${Math.abs(curX - m.startX)}px`;
+    dawMarquee.style.height = `${Math.abs(curY - m.startY)}px`;
 
     const selRect = {
       left: Math.min(m.startClientX, e.clientX),
@@ -1267,7 +1554,6 @@ async function initDawStudio() {
     dawMarquee.classList.add("hidden");
 
     if (!m.active) {
-      // Plain click on empty track lane -> seek playhead to click position
       scrubFromClientX(e.clientX);
     } else {
       renderInspector();
@@ -1611,6 +1897,8 @@ async function initDawStudio() {
             ...JSON.parse(JSON.stringify(srcPreset)),
             id: slugifyId(newName, "blk"),
             name: newName.trim(),
+            originProjectId: daw.id,
+            originProjectTitle: daw.title,
             defaults: JSON.parse(JSON.stringify(found.block.params || {})),
             source: "custom",
           }
@@ -1621,6 +1909,8 @@ async function initDawStudio() {
             color: found.block.color || srcPreset.color,
             source: "custom",
             baseBuiltinId: srcPreset.baseBuiltinId || srcPreset.id,
+            originProjectId: daw.id,
+            originProjectTitle: daw.title,
             description: `${srcPreset.name} プリセット`,
             paramDefs: JSON.parse(JSON.stringify(srcPreset.paramDefs || [])),
             defaults: JSON.parse(JSON.stringify(found.block.params || {})),
@@ -1629,147 +1919,238 @@ async function initDawStudio() {
 
     await store.putPreset(newPreset);
     found.block.presetId = newPreset.id;
-    renderPresetList();
+    renderBrowserTree();
     scheduleSave();
   });
 
-  // --- BLOCKS & WAV LIBRARY TAB ---
-  function renderPresetList() {
-    presetListEl.innerHTML = "";
-    Object.values(store.presets).forEach((preset) => {
-      const card = document.createElement("div");
-      card.draggable = true;
-      card.className =
-        "rounded border border-[#E4E4E0] bg-[#FAFAF8] hover:border-[#1A1A1D] px-2.5 py-2 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing";
+  // --- ABLETON LIVE-STYLE BROWSER TREE (Grouped by Origin Project Folder + WAV) ---
+  function renderBrowserTree() {
+    browserTreeEl.innerHTML = "";
+    const q = (ui.browserFilter || "").trim().toLowerCase();
 
-      card.addEventListener("dragstart", (e) => {
-        e.dataTransfer.setData("application/x-mv-preset", preset.id);
-        e.dataTransfer.effectAllowed = "copy";
-      });
+    // Organize presets into folders: Built-in, each Project folder, Templates/Other
+    const folders = new Map();
+    const ensureFolder = (key, label, iconType = "folder") => {
+      if (!folders.has(key)) folders.set(key, { key, label, iconType, items: [] });
+      return folders.get(key);
+    };
 
-      const left = document.createElement("div");
-      left.className = "min-w-0 flex-1";
-
-      const top = document.createElement("div");
-      top.className = "flex items-center gap-1.5";
-
-      const dot = document.createElement("span");
-      dot.className = "w-2.5 h-2.5 rounded-full shrink-0";
-      dot.style.backgroundColor = preset.color || "#1A1A1D";
-
-      const name = document.createElement("span");
-      name.className = "text-xs font-semibold text-[#1A1A1D] truncate";
-      name.textContent = preset.name;
-
-      const modeTag = document.createElement("span");
-      modeTag.className =
-        preset.kind === "group"
-          ? "px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#E8ECF8] text-[#304682] shrink-0"
-          : "px-1.5 py-0.5 rounded text-[10px] bg-[#EDEDEA] text-[#525250] shrink-0";
-      modeTag.textContent = preset.kind === "group" ? "グループ" : (preset.mode || "2d").toUpperCase();
-
-      top.append(dot, name, modeTag);
-      left.appendChild(top);
-
-      if (preset.description) {
-        const desc = document.createElement("div");
-        desc.className = "text-[11px] text-[#737370] mt-0.5 truncate";
-        desc.textContent = preset.description;
-        left.appendChild(desc);
+    const allPresets = Object.values(store.presets);
+    for (const preset of allPresets) {
+      if (q && !preset.name.toLowerCase().includes(q) && !(preset.originProjectTitle || "").toLowerCase().includes(q)) {
+        continue;
       }
-
-      const actions = document.createElement("div");
-      actions.className = "flex items-center gap-1 shrink-0";
-
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.textContent = "+";
-      addBtn.title = "トラックに配置";
-      addBtn.className = "w-6 h-6 rounded text-xs font-semibold bg-[#1A1A1D] text-white";
-      addBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        placePresetOnTrack(preset.id);
-      });
-      actions.appendChild(addBtn);
-
-      if (preset.source === "custom") {
-        const expBtn = document.createElement("button");
-        expBtn.type = "button";
-        expBtn.textContent = "↓";
-        expBtn.title = "ローカルJSONとして保存";
-        expBtn.className = "w-6 h-6 rounded text-xs bg-[#EDEDEA] text-[#1A1A1D]";
-        expBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          downloadJson(`${preset.id}.json`, preset);
-        });
-        actions.appendChild(expBtn);
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.textContent = "×";
-        delBtn.title = "プリセットを削除";
-        delBtn.className = "w-6 h-6 rounded text-xs bg-[#FEE2E2] text-[#B91C1C]";
-        delBtn.addEventListener("click", async (e) => {
-          e.stopPropagation();
-          await store.deletePreset(preset.id);
-          renderPresetList();
-          scheduleSave();
-        });
-        actions.appendChild(delBtn);
+      if (preset.source === "builtin") {
+        ensureFolder("builtin", "Built-in").items.push({ kind: "preset", data: preset });
+      } else if (preset.originProjectTitle) {
+        const fKey = `proj:${preset.originProjectId || preset.originProjectTitle}`;
+        ensureFolder(fKey, preset.originProjectTitle).items.push({ kind: "preset", data: preset });
+      } else {
+        ensureFolder("templates", "テンプレート").items.push({ kind: "preset", data: preset });
       }
+    }
 
-      card.append(left, actions);
-      presetListEl.appendChild(card);
-    });
-  }
+    // Audio WAV folder
+    const audioItems = Object.values(store.audioMeta).filter(
+      (m) => !q || m.name.toLowerCase().includes(q)
+    );
+    if (audioItems.length > 0 || !q) {
+      const af = ensureFolder("audio", "Audio (WAV)", "audio");
+      audioItems.forEach((m) => af.items.push({ kind: "audio", data: m }));
+    }
 
-  function renderAudioList() {
-    audioListEl.innerHTML = "";
-    const items = Object.values(store.audioMeta);
-    if (items.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "text-[11px] text-[#9A9A96] py-1";
-      empty.textContent = "読み込まれたWAVはありません";
-      audioListEl.appendChild(empty);
+    if (folders.size === 0) {
+      const empty = document.createElement("div");
+      empty.className = "py-4 text-center text-xs text-[#9A9A96]";
+      empty.textContent = "一致するファイルがありません";
+      browserTreeEl.appendChild(empty);
       return;
     }
 
-    items.forEach((meta) => {
-      const entry = audioEngine.getMeta(meta.id);
-      const card = document.createElement("div");
-      card.draggable = true;
-      card.className =
-        "rounded border border-[#D4E6DC] bg-[#F3F8F5] hover:border-[#1E6E42] px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing";
+    for (const folder of folders.values()) {
+      const isCollapsed = ui.collapsedFolders.has(folder.key);
 
-      card.addEventListener("dragstart", (e) => {
-        e.dataTransfer.setData("application/x-mv-audio", meta.id);
-        e.dataTransfer.effectAllowed = "copy";
+      // Folder Header Row (Ableton Live Browser style)
+      const fRow = document.createElement("button");
+      fRow.type = "button";
+      fRow.dataset.folderKey = folder.key;
+      fRow.className =
+        "w-full flex items-center justify-between gap-1.5 px-1.5 py-1 rounded hover:bg-[#F2F2EE] text-left text-xs font-medium text-[#1A1A1D]";
+
+      const fLeft = document.createElement("div");
+      fLeft.className = "flex items-center gap-1.5 min-w-0";
+
+      const chev = document.createElement("span");
+      chev.className = "text-[10px] text-[#8A8A86] w-3 inline-block text-center shrink-0";
+      chev.textContent = isCollapsed ? "▸" : "▾";
+
+      const fIcon = document.createElement("span");
+      fIcon.className = "shrink-0 text-[#737370]";
+      fIcon.innerHTML =
+        folder.iconType === "audio"
+          ? `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8h2l2-4 3 8 2-4h3"/></svg>`
+          : `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5C2 3.7 2.7 3 3.5 3H6.5L8 4.5H12.5C13.3 4.5 14 5.2 14 6V11.5C14 12.3 13.3 13 12.5 13H3.5C2.7 13 2 12.3 2 11.5V4.5Z"/></svg>`;
+
+      const fName = document.createElement("span");
+      fName.className = "truncate";
+      fName.textContent = folder.label;
+
+      fLeft.append(chev, fIcon, fName);
+
+      const fCount = document.createElement("span");
+      fCount.className = "text-[10px] tabular-nums text-[#9A9A96] shrink-0";
+      fCount.textContent = String(folder.items.length);
+
+      fRow.append(fLeft, fCount);
+      fRow.addEventListener("click", () => {
+        if (ui.collapsedFolders.has(folder.key)) ui.collapsedFolders.delete(folder.key);
+        else ui.collapsedFolders.add(folder.key);
+        renderBrowserTree();
       });
 
-      const left = document.createElement("div");
-      left.className = "min-w-0 flex-1";
-      const nm = document.createElement("div");
-      nm.className = "text-xs font-semibold text-[#1E6E42] truncate";
-      nm.textContent = meta.name;
-      const dur = document.createElement("div");
-      dur.className = "text-[11px] tabular-nums text-[#527C65]";
-      dur.textContent = entry ? `${entry.duration.toFixed(2)}s` : "WAV";
-      left.append(nm, dur);
+      browserTreeEl.appendChild(fRow);
 
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.textContent = "+";
-      addBtn.title = "音声トラックに配置";
-      addBtn.className = "w-6 h-6 rounded text-xs font-semibold bg-[#1E6E42] text-white shrink-0";
-      addBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        placeAudioOnTrack(meta.id, null, daw.secToBeat(timeline.currentFrame * DT));
-      });
+      if (isCollapsed) continue;
 
-      card.append(left, addBtn);
-      audioListEl.appendChild(card);
-    });
+      const listWrap = document.createElement("div");
+      listWrap.className = "pl-4 space-y-px";
+
+      if (folder.items.length === 0) {
+        const emptyLine = document.createElement("div");
+        emptyLine.className = "px-2 py-1 text-[11px] text-[#9A9A96]";
+        emptyLine.textContent = "（ファイルなし）";
+        listWrap.appendChild(emptyLine);
+      } else {
+        for (const entry of folder.items) {
+          if (entry.kind === "preset") {
+            const preset = entry.data;
+            const row = document.createElement("div");
+            row.draggable = true;
+            row.className =
+              "browser-row group flex items-center justify-between gap-1.5 px-2 py-1 rounded hover:bg-[#EFEFEA] cursor-grab active:cursor-grabbing text-xs";
+
+            row.addEventListener("dragstart", (e) => {
+              e.dataTransfer.setData("application/x-mv-preset", preset.id);
+              e.dataTransfer.effectAllowed = "copy";
+            });
+            row.addEventListener("dblclick", () => placePresetOnTrack(preset.id));
+
+            const left = document.createElement("div");
+            left.className = "flex items-center gap-1.5 min-w-0 flex-1";
+
+            const dot = document.createElement("span");
+            dot.className = "w-2 h-2 rounded-full shrink-0";
+            dot.style.backgroundColor = preset.color || "#1A1A1D";
+
+            const nm = document.createElement("span");
+            nm.className = "truncate text-[#1A1A1D]";
+            nm.textContent = preset.name;
+
+            const ext = document.createElement("span");
+            ext.className = "text-[10px] text-[#9A9A96] shrink-0";
+            ext.textContent = preset.kind === "group" ? ".grp" : `.${(preset.mode || "2d").toLowerCase()}`;
+
+            left.append(dot, nm, ext);
+
+            const acts = document.createElement("div");
+            acts.className = "browser-row-actions flex items-center gap-0.5 opacity-60 sm:opacity-0 transition-opacity shrink-0";
+
+            const addB = document.createElement("button");
+            addB.type = "button";
+            addB.textContent = "+";
+            addB.title = "トラックに配置";
+            addB.className = "w-5 h-5 rounded bg-[#1A1A1D] text-white text-[11px] flex items-center justify-center";
+            addB.addEventListener("click", (e) => {
+              e.stopPropagation();
+              placePresetOnTrack(preset.id);
+            });
+            acts.appendChild(addB);
+
+            if (preset.source === "custom") {
+              const dlB = document.createElement("button");
+              dlB.type = "button";
+              dlB.textContent = "↓";
+              dlB.title = "JSON保存";
+              dlB.className = "w-5 h-5 rounded bg-[#E4E4E0] text-[#1A1A1D] text-[10px] flex items-center justify-center";
+              dlB.addEventListener("click", (e) => {
+                e.stopPropagation();
+                downloadJson(`${preset.id}.json`, preset);
+              });
+              acts.appendChild(dlB);
+
+              const delB = document.createElement("button");
+              delB.type = "button";
+              delB.textContent = "×";
+              delB.title = "削除";
+              delB.className = "w-5 h-5 rounded hover:bg-[#FEE2E2] text-[#B91C1C] text-xs flex items-center justify-center";
+              delB.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                await store.deletePreset(preset.id);
+                renderBrowserTree();
+                scheduleSave();
+              });
+              acts.appendChild(delB);
+            }
+
+            row.append(left, acts);
+            listWrap.appendChild(row);
+          } else {
+            const meta = entry.data;
+            const audioObj = audioEngine.getMeta(meta.id);
+            const row = document.createElement("div");
+            row.draggable = true;
+            row.className =
+              "browser-row group flex items-center justify-between gap-1.5 px-2 py-1 rounded hover:bg-[#E6F4EA] cursor-grab active:cursor-grabbing text-xs";
+
+            row.addEventListener("dragstart", (e) => {
+              e.dataTransfer.setData("application/x-mv-audio", meta.id);
+              e.dataTransfer.effectAllowed = "copy";
+            });
+            row.addEventListener("dblclick", () =>
+              placeAudioOnTrack(meta.id, null, daw.secToBeat(timeline.currentFrame * DT))
+            );
+
+            const left = document.createElement("div");
+            left.className = "flex items-center gap-1.5 min-w-0 flex-1";
+
+            const dot = document.createElement("span");
+            dot.className = "w-2 h-2 rounded-full bg-[#2E7D5B] shrink-0";
+
+            const nm = document.createElement("span");
+            nm.className = "truncate text-[#1E6E42]";
+            nm.textContent = meta.name;
+
+            const dur = document.createElement("span");
+            dur.className = "text-[10px] tabular-nums text-[#739B84] shrink-0";
+            dur.textContent = audioObj ? `${audioObj.duration.toFixed(1)}s` : "";
+
+            left.append(dot, nm, dur);
+
+            const addB = document.createElement("button");
+            addB.type = "button";
+            addB.textContent = "+";
+            addB.title = "音声トラックに配置";
+            addB.className =
+              "browser-row-actions w-5 h-5 rounded bg-[#1E6E42] text-white text-[11px] opacity-60 sm:opacity-0 transition-opacity flex items-center justify-center shrink-0";
+            addB.addEventListener("click", (e) => {
+              e.stopPropagation();
+              placeAudioOnTrack(meta.id, null, daw.secToBeat(timeline.currentFrame * DT));
+            });
+
+            row.append(left, addB);
+            listWrap.appendChild(row);
+          }
+        }
+      }
+
+      browserTreeEl.appendChild(listWrap);
+    }
   }
+
+  browserSearch.addEventListener("input", () => {
+    ui.browserFilter = browserSearch.value;
+    renderBrowserTree();
+  });
 
   blockImportInput.addEventListener("change", async (e) => {
     await ingestDroppedFiles(e.target.files);
@@ -1803,9 +2184,7 @@ async function initDawStudio() {
         await audioEngine.decodeAndStore(af.id, af.data, af.name);
       });
       loadProjectIntoEngine(store.getActiveProject());
-      updateLocalFsUi(
-        `接続完了 (${res.folderName}): 編集内容は projects/ へリアルタイム自動保存されます`
-      );
+      updateLocalFsUi(`接続完了 (${res.folderName}): 編集内容はリアルタイム自動保存されます`);
     } catch (err) {
       if (err && err.name === "AbortError") {
         localFsStatus.textContent = "";
@@ -1823,7 +2202,6 @@ async function initDawStudio() {
   function renderProjectPanel() {
     projListEl.innerHTML = "";
     const activeId = store.activeProjectId;
-    headerProjectTitle.textContent = daw.title;
 
     Object.values(store.projects).forEach((proj) => {
       const isCurrent = proj.id === activeId;
@@ -1891,17 +2269,18 @@ async function initDawStudio() {
 
   projTitleInput.addEventListener("change", () => {
     daw.title = projTitleInput.value.trim() || "無題";
-    headerProjectTitle.textContent = daw.title;
     scheduleSave();
     renderProjectPanel();
   });
 
   function applyTotalBeats(nextBeats) {
     daw.setTotalBeats(nextBeats);
+    daw.setLoopRange(daw.loopStartBeat, Math.min(daw.totalBeats, daw.loopEndBeat));
     projBeatsInput.value = String(daw.totalBeats);
     timeline.setDuration(daw.duration);
     ui.floatFrame = Math.min(timeline.totalFrames, ui.floatFrame);
     renderDawRuler();
+    renderLoopBrace();
     renderDawTracks();
     renderAtFrame(ui.floatFrame);
     resyncAudioIfPlaying();
@@ -1939,29 +2318,14 @@ async function initDawStudio() {
     projImportInput.value = "";
   });
 
-  // --- Ruler Scrubbing ---
+  // --- Seek from ClientX (works seamlessly at any horizontal zoom & scroll!) ---
   function scrubFromClientX(clientX) {
-    const rect = dawTimelineCol.getBoundingClientRect();
+    const rect = dawRulerCol.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     ui.floatFrame = Math.round(frac * timeline.totalFrames);
     renderAtFrame(ui.floatFrame);
     resyncAudioIfPlaying();
   }
-
-  dawTimelineCol.addEventListener("pointerdown", (e) => {
-    ui.isScrubbing = true;
-    dawTimelineCol.setPointerCapture(e.pointerId);
-    scrubFromClientX(e.clientX);
-  });
-  dawTimelineCol.addEventListener("pointermove", (e) => {
-    if (!ui.isScrubbing) return;
-    scrubFromClientX(e.clientX);
-  });
-  const endScrub = () => {
-    ui.isScrubbing = false;
-  };
-  dawTimelineCol.addEventListener("pointerup", endScrub);
-  dawTimelineCol.addEventListener("pointercancel", endScrub);
 
   // --- Resize ---
   function resize() {
@@ -2013,19 +2377,27 @@ async function initDawStudio() {
 
     stage3d.resize(cssW, cssH, dpr);
     timeline.resize(cssW, cssH, dpr);
+    applyTimelineZoom(ui.zoom);
     renderAtFrame(Math.round(ui.floatFrame));
   }
 
   function updatePlayButton() {
-    const label = ui.isPlaying ? "停止" : "再生";
-    playBtn.textContent = label;
-    if (fsPlayBtn) fsPlayBtn.textContent = label;
+    const svg = ui.isPlaying ? PAUSE_ICON_SVG : PLAY_ICON_SVG;
+    playBtn.innerHTML = svg;
+    if (fsPlayBtn) fsPlayBtn.innerHTML = svg;
   }
 
   function togglePlay() {
     ui.isPlaying = !ui.isPlaying;
     updatePlayButton();
     if (ui.isPlaying) {
+      if (daw.loopEnabled) {
+        const curBeat = daw.secToBeat(ui.floatFrame * DT);
+        if (curBeat >= daw.loopEndBeat || curBeat < daw.loopStartBeat) {
+          ui.floatFrame = Math.round(daw.beatToSec(daw.loopStartBeat) * FPS);
+          renderAtFrame(ui.floatFrame);
+        }
+      }
       audioEngine.startFrom(daw, timeline.currentFrame * DT);
     } else {
       audioEngine.stopAll();
@@ -2123,8 +2495,9 @@ async function initDawStudio() {
 
   fsResetBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    ui.floatFrame = 0;
-    renderAtFrame(0);
+    const targetSec = daw.loopEnabled ? daw.beatToSec(daw.loopStartBeat) : 0;
+    ui.floatFrame = Math.round(targetSec * FPS);
+    renderAtFrame(ui.floatFrame);
     resyncAudioIfPlaying();
     showFsHud(true);
   });
@@ -2151,7 +2524,7 @@ async function initDawStudio() {
   document.addEventListener("fullscreenchange", onNativeFsChange);
   document.addEventListener("webkitfullscreenchange", onNativeFsChange);
 
-  // --- Keyboard Shortcuts (Space, Cmd/Ctrl+C, Cmd/Ctrl+V, Delete/Backspace, Esc) ---
+  // --- Keyboard Shortcuts ---
   window.addEventListener("keydown", (e) => {
     const typing =
       document.activeElement &&
@@ -2183,6 +2556,9 @@ async function initDawStudio() {
     } else if (e.code === "Space") {
       e.preventDefault();
       togglePlay();
+    } else if (e.key.toLowerCase() === "l" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      toggleLoop();
     } else if (e.key === "Delete" || e.key === "Backspace") {
       if (ui.selectedBlockIds.size > 0) {
         e.preventDefault();
@@ -2208,9 +2584,12 @@ async function initDawStudio() {
       frame: timeline.currentFrame,
       t: +(timeline.currentFrame * DT).toFixed(3),
       bpm: daw.bpm,
+      zoom: +ui.zoom.toFixed(2),
+      loopEnabled: daw.loopEnabled,
+      loopStartBeat: daw.loopStartBeat,
+      loopEndBeat: daw.loopEndBeat,
       tracks: daw.tracks.length,
       totalBlocks: daw.tracks.reduce((sum, tr) => sum + tr.blocks.length, 0),
-      selectedCount: ui.selectedBlockIds.size,
       presetCount: Object.keys(store.presets).length,
       webgl: stage3d.available,
     };
@@ -2222,36 +2601,49 @@ async function initDawStudio() {
     return { isFullscreen: ui.isFullscreen, cssW: ui.cssW, cssH: ui.cssH };
   };
 
-  // --- Playback Loop ---
+  // --- Playback Loop (with Ableton Live Loop Brace Support) ---
   let lastMs = performance.now();
 
   function tick(now) {
     const dtSec = Math.min(0.05, Math.max(0, (now - lastMs) / 1000));
     lastMs = now;
 
-    if (!ui.manualMode && ui.isPlaying && !ui.isScrubbing) {
-      const nextFrame = ui.floatFrame + dtSec * FPS;
-      if (nextFrame > timeline.totalFrames) {
+    if (!ui.manualMode && ui.isPlaying) {
+      let nextFrame = ui.floatFrame + dtSec * FPS;
+
+      if (daw.loopEnabled) {
+        const loopStartFrame = Math.round(daw.beatToSec(daw.loopStartBeat) * FPS);
+        const loopEndFrame = Math.max(loopStartFrame + 1, Math.round(daw.beatToSec(daw.loopEndBeat) * FPS));
+        if (nextFrame >= loopEndFrame) {
+          nextFrame = loopStartFrame + ((nextFrame - loopStartFrame) % (loopEndFrame - loopStartFrame));
+          ui.floatFrame = nextFrame;
+          renderAtFrame(Math.floor(ui.floatFrame));
+          audioEngine.startFrom(daw, timeline.currentFrame * DT);
+          requestAnimationFrame(tick);
+          return;
+        }
+      } else if (nextFrame > timeline.totalFrames) {
         ui.floatFrame = nextFrame % (timeline.totalFrames + 1);
         renderAtFrame(Math.floor(ui.floatFrame));
         audioEngine.startFrom(daw, timeline.currentFrame * DT);
-      } else {
-        ui.floatFrame = nextFrame;
-        renderAtFrame(Math.floor(ui.floatFrame));
+        requestAnimationFrame(tick);
+        return;
       }
+
+      ui.floatFrame = nextFrame;
+      renderAtFrame(Math.floor(ui.floatFrame));
     }
 
     requestAnimationFrame(tick);
   }
 
   updateLocalFsUi();
-  renderDawRuler();
   renderDawTracks();
   renderInspector();
-  renderPresetList();
-  renderAudioList();
+  renderBrowserTree();
   renderProjectPanel();
   updatePlayButton();
+  renderLoopBrace();
   resize();
   requestAnimationFrame(tick);
 }
