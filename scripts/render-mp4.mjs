@@ -11,8 +11,8 @@ const rootDir = path.resolve(__dirname, "..");
 function parseArgs() {
   const args = process.argv.slice(2);
   const opts = {
-    scene: "neonSpectrum",
-    palette: "cyber",
+    scene: "autoMv",
+    palette: "paper",
     aspect: "16:9",
     duration: 6,
     fps: 30,

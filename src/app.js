@@ -1,6 +1,6 @@
-// Main Visualizer MV Studio Controller
+// Silent Graphic Motion MV Controller — Hajime Tsunoda-inspired Studio
 import { MV_CONFIG } from "./config.js";
-import { AudioEngine } from "./audio.js";
+import { RhythmClock } from "./rhythm.js";
 import { SCENES } from "./scenes/index.js";
 
 export function initStudio() {
@@ -9,39 +9,47 @@ export function initStudio() {
   const ctx = canvas.getContext("2d");
 
   const playBtn = document.getElementById("play-btn");
-  const playLabel = document.getElementById("play-label");
-  const fileInput = document.getElementById("audio-file");
-  const demoBtn = document.getElementById("demo-btn");
-  const trackLabel = document.getElementById("track-label");
+  const resetBtn = document.getElementById("reset-btn");
   const seekBar = document.getElementById("seek-bar");
   const timeReadout = document.getElementById("time-readout");
   const sceneStrip = document.getElementById("scene-strip");
   const paletteStrip = document.getElementById("palette-strip");
+  const patternStrip = document.getElementById("pattern-strip");
   const aspectBtns = document.querySelectorAll("[data-aspect]");
-  const sensSlider = document.getElementById("sens-slider");
-  const sensVal = document.getElementById("sens-val");
+  const bpmSlider = document.getElementById("bpm-slider");
+  const bpmVal = document.getElementById("bpm-val");
+  const densitySlider = document.getElementById("density-slider");
+  const densityVal = document.getElementById("density-val");
   const titleInput = document.getElementById("title-input");
-  const overlayToggle = document.getElementById("overlay-toggle");
-  const settingsToggle = document.getElementById("settings-toggle");
-  const settingsPanel = document.getElementById("settings-panel");
+  const quantizeToggle = document.getElementById("quantize-toggle");
+  const invertToggle = document.getElementById("invert-toggle");
+  const hudToggle = document.getElementById("hud-toggle");
+  const paramToggle = document.getElementById("param-toggle");
+  const paramPanel = document.getElementById("param-panel");
   const fsBtn = document.getElementById("fs-btn");
   const fpsBadge = document.getElementById("fps-badge");
-  const meterBass = document.getElementById("meter-bass");
-  const meterMid = document.getElementById("meter-mid");
-  const meterHigh = document.getElementById("meter-high");
 
-  const audio = new AudioEngine(MV_CONFIG.bpm);
+  const ledK = document.getElementById("led-k");
+  const ledS = document.getElementById("led-s");
+  const ledH = document.getElementById("led-h");
+  const ledP = document.getElementById("led-p");
+
+  const clock = new RhythmClock(MV_CONFIG.bpm, MV_CONFIG.totalBars);
 
   const state = {
     sceneId: MV_CONFIG.defaultScene,
-    paletteId: "cyber",
+    paletteId: MV_CONFIG.defaultPalette,
+    patternId: MV_CONFIG.defaultPattern,
     aspect: MV_CONFIG.defaultAspect,
-    sensitivity: 1.1,
+    density: 0.55,
+    quantize: false,
+    polarityFlash: true,
+    showHud: true,
     title: MV_CONFIG.title,
-    lyrics: MV_CONFIG.lyrics,
-    showOverlay: true,
     isSeeking: false,
     manualFrameMode: false,
+    cssW: 320,
+    cssH: 180,
   };
 
   function getScene() {
@@ -49,7 +57,11 @@ export function initStudio() {
   }
 
   function getPalette() {
-    return MV_CONFIG.palettes[state.paletteId] || MV_CONFIG.palettes.cyber;
+    return MV_CONFIG.palettes[state.paletteId] || MV_CONFIG.palettes.paper;
+  }
+
+  function getPattern() {
+    return MV_CONFIG.patterns[state.patternId] || MV_CONFIG.patterns.hyperpop;
   }
 
   function formatTime(sec) {
@@ -59,7 +71,6 @@ export function initStudio() {
     return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
   }
 
-  // Aspect ratio sizing
   function resizeCanvas() {
     const rect = stageWrap.getBoundingClientRect();
     const maxW = Math.max(240, rect.width - 16);
@@ -68,7 +79,10 @@ export function initStudio() {
 
     let cssW = maxW;
     let cssH = cssW / ratio;
-    const maxH = state.aspect === "9:16" ? Math.min(window.innerHeight * 0.62, 540) : Math.min(window.innerHeight * 0.56, 480);
+    const maxH =
+      state.aspect === "9:16"
+        ? Math.min(window.innerHeight * 0.62, 540)
+        : Math.min(window.innerHeight * 0.56, 480);
 
     if (cssH > maxH) {
       cssH = maxH;
@@ -85,7 +99,6 @@ export function initStudio() {
     state.cssH = Math.floor(cssH);
   }
 
-  // Render scene selector chips
   function renderChips() {
     sceneStrip.innerHTML = "";
     SCENES.forEach((sc) => {
@@ -93,8 +106,8 @@ export function initStudio() {
       btn.type = "button";
       const active = sc.id === state.sceneId;
       btn.className = active
-        ? "px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 bg-[var(--primary)] text-[var(--primary-foreground)] transition"
-        : "px-3 py-1.5 rounded-full text-xs font-medium shrink-0 bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-85 transition";
+        ? "px-3 py-1.5 rounded text-xs font-mono font-semibold shrink-0 bg-[var(--primary)] text-[var(--primary-foreground)] transition"
+        : "px-3 py-1.5 rounded text-xs font-mono font-medium shrink-0 bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-85 transition";
       btn.textContent = sc.name;
       btn.addEventListener("click", () => {
         state.sceneId = sc.id;
@@ -109,12 +122,12 @@ export function initStudio() {
       btn.type = "button";
       const active = id === state.paletteId;
       btn.className = active
-        ? "flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold shrink-0 border-2 border-[var(--primary)] bg-[var(--card)] text-[var(--foreground)]"
-        : "flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]";
-      const dot = document.createElement("span");
-      dot.className = "w-2.5 h-2.5 rounded-full inline-block";
-      dot.style.background = `linear-gradient(135deg, ${pal.primary}, ${pal.secondary})`;
-      btn.appendChild(dot);
+        ? "flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-mono font-semibold shrink-0 border-2 border-[var(--primary)] bg-[var(--card)] text-[var(--foreground)]"
+        : "flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-mono font-medium shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]";
+      const swatch = document.createElement("span");
+      swatch.className = "w-3 h-3 rounded-sm inline-block border border-black/20";
+      swatch.style.background = `linear-gradient(135deg, ${pal.bg} 50%, ${pal.accent1} 50%)`;
+      btn.appendChild(swatch);
       btn.appendChild(document.createTextNode(pal.name));
       btn.addEventListener("click", () => {
         state.paletteId = id;
@@ -122,56 +135,53 @@ export function initStudio() {
       });
       paletteStrip.appendChild(btn);
     });
+
+    patternStrip.innerHTML = "";
+    Object.entries(MV_CONFIG.patterns).forEach(([id, pat]) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const active = id === state.patternId;
+      btn.className = active
+        ? "px-2.5 py-1 rounded text-xs font-mono font-semibold shrink-0 bg-[var(--primary)] text-[var(--primary-foreground)]"
+        : "px-2.5 py-1 rounded text-xs font-mono font-medium shrink-0 bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+      btn.textContent = pat.name;
+      btn.addEventListener("click", () => {
+        state.patternId = id;
+        renderChips();
+      });
+      patternStrip.appendChild(btn);
+    });
   }
 
   function updateAspectButtons() {
     aspectBtns.forEach((btn) => {
       const active = btn.dataset.aspect === state.aspect;
       btn.className = active
-        ? "px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]"
-        : "px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+        ? "px-2 py-1 rounded text-xs font-mono font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]"
+        : "px-2 py-1 rounded text-xs font-mono font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]";
     });
   }
 
-  function updatePlayButton() {
-    playLabel.textContent = audio.isPlaying ? "Pause" : "Play";
-    playBtn.setAttribute("aria-pressed", String(audio.isPlaying));
+  function updatePlayBtn() {
+    playBtn.textContent = clock.isPlaying ? "PAUSE" : "PLAY";
   }
 
-  // Event bindings
-  playBtn.addEventListener("click", async () => {
-    if (audio.isPlaying) {
-      audio.pause();
-    } else {
-      await audio.play();
-    }
-    updatePlayButton();
+  playBtn.addEventListener("click", () => {
+    clock.toggle();
+    updatePlayBtn();
   });
 
-  fileInput.addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    trackLabel.textContent = file.name;
-    await audio.loadFile(file);
-    updatePlayButton();
-  });
-
-  demoBtn.addEventListener("click", async () => {
-    audio.useDemoTrack();
-    trackLabel.textContent = `Demo Synth (${MV_CONFIG.bpm} BPM)`;
-    await audio.play();
-    updatePlayButton();
+  resetBtn.addEventListener("click", () => {
+    clock.reset();
   });
 
   seekBar.addEventListener("input", () => {
     state.isSeeking = true;
-    const t = (Number(seekBar.value) / 1000) * (audio.duration || 60);
-    timeReadout.textContent = `${formatTime(t)} / ${formatTime(audio.duration)}`;
+    const t = (Number(seekBar.value) / 1000) * clock.duration;
+    clock.seek(t);
   });
 
   seekBar.addEventListener("change", () => {
-    const t = (Number(seekBar.value) / 1000) * (audio.duration || 60);
-    audio.seek(t);
     state.isSeeking = false;
   });
 
@@ -183,9 +193,19 @@ export function initStudio() {
     });
   });
 
-  sensSlider.addEventListener("input", () => {
-    state.sensitivity = Number(sensSlider.value);
-    sensVal.textContent = `${state.sensitivity.toFixed(1)}x`;
+  bpmSlider.value = String(MV_CONFIG.bpm);
+  bpmVal.textContent = `${MV_CONFIG.bpm} BPM`;
+  bpmSlider.addEventListener("input", () => {
+    const v = Number(bpmSlider.value);
+    clock.setBpm(v);
+    bpmVal.textContent = `${v} BPM`;
+  });
+
+  densitySlider.value = String(state.density);
+  densityVal.textContent = state.density.toFixed(2);
+  densitySlider.addEventListener("input", () => {
+    state.density = Number(densitySlider.value);
+    densityVal.textContent = state.density.toFixed(2);
   });
 
   titleInput.value = state.title;
@@ -193,14 +213,24 @@ export function initStudio() {
     state.title = titleInput.value;
   });
 
-  overlayToggle.checked = state.showOverlay;
-  overlayToggle.addEventListener("change", () => {
-    state.showOverlay = overlayToggle.checked;
+  quantizeToggle.checked = state.quantize;
+  quantizeToggle.addEventListener("change", () => {
+    state.quantize = quantizeToggle.checked;
   });
 
-  settingsToggle.addEventListener("click", () => {
-    const hidden = settingsPanel.classList.toggle("hidden");
-    settingsToggle.setAttribute("aria-expanded", String(!hidden));
+  invertToggle.checked = state.polarityFlash;
+  invertToggle.addEventListener("change", () => {
+    state.polarityFlash = invertToggle.checked;
+  });
+
+  hudToggle.checked = state.showHud;
+  hudToggle.addEventListener("change", () => {
+    state.showHud = hudToggle.checked;
+  });
+
+  paramToggle.addEventListener("click", () => {
+    const hidden = paramPanel.classList.toggle("hidden");
+    paramToggle.setAttribute("aria-expanded", String(!hidden));
   });
 
   fsBtn.addEventListener("click", () => {
@@ -214,41 +244,41 @@ export function initStudio() {
   window.addEventListener("resize", resizeCanvas);
   window.addEventListener("themechange", resizeCanvas);
 
-  // Deterministic frame rendering hook for offline Playwright/ffmpeg MP4 export
-  window.__MV_RENDER_FRAME__ = (timeSec, customAudio) => {
+  // Deterministic frame-rendering hook for offline MP4 export
+  window.__MV_RENDER_FRAME__ = (timeSec) => {
     state.manualFrameMode = true;
-    const snap = customAudio || audio.sample(timeSec * 1000, state.sensitivity);
-    snap.time = timeSec;
-    snap.isSimulated = false;
+    const snap = clock.sample(timeSec, getPattern(), state.quantize);
     getScene().draw(ctx, state.cssW, state.cssH, snap, getPalette(), state);
   };
 
   window.__MV_SET_STATE__ = (patch) => {
     Object.assign(state, patch);
+    if (patch.bpm) clock.setBpm(patch.bpm);
     renderChips();
     updateAspectButtons();
     resizeCanvas();
   };
 
-  // Main animation loop
   let frames = 0;
   let lastFpsMs = performance.now();
 
   function tick(now) {
     if (!state.manualFrameMode) {
-      const snap = audio.sample(now, state.sensitivity);
+      clock.advance(now);
+      const snap = clock.sample(clock.time, getPattern(), state.quantize);
       getScene().draw(ctx, state.cssW, state.cssH, snap, getPalette(), state);
 
-      // Update compact level meters
-      meterBass.style.width = `${Math.round(snap.bass * 100)}%`;
-      meterMid.style.width = `${Math.round(snap.mid * 100)}%`;
-      meterHigh.style.width = `${Math.round(snap.high * 100)}%`;
+      // Update silent 4-channel rhythm LED bars (K / S / H / P)
+      ledK.style.opacity = String(0.2 + snap.kick * 0.8);
+      ledS.style.opacity = String(0.2 + snap.snare * 0.8);
+      ledH.style.opacity = String(0.2 + snap.hat * 0.8);
+      ledP.style.opacity = String(0.2 + snap.perc * 0.8);
 
       if (!state.isSeeking) {
-        const pct = audio.duration > 0 ? Math.floor((audio.currentTime / audio.duration) * 1000) : 0;
+        const pct = clock.duration > 0 ? Math.floor((clock.time / clock.duration) * 1000) : 0;
         seekBar.value = String(Math.min(1000, Math.max(0, pct)));
-        timeReadout.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
       }
+      timeReadout.textContent = `B${String(snap.bar + 1).padStart(2, "0")}.${snap.beat + 1} / ${formatTime(clock.time)}`;
 
       frames++;
       if (now - lastFpsMs >= 600) {
@@ -263,6 +293,7 @@ export function initStudio() {
 
   renderChips();
   updateAspectButtons();
+  updatePlayBtn();
   resizeCanvas();
   requestAnimationFrame(tick);
 }

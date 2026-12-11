@@ -1,517 +1,722 @@
-// Modular Visualizer Scenes — add or customize scenes here.
-// Each scene exposes: id, name, draw(ctx, w, h, audio, palette, state)
+// Hajime Tsunoda-inspired Graphic Motion Systems
+// Pure primitive geometry, Swiss grid proportions, rhythmic step-quantized motion, zero neon blur.
 
-function hexToRgb(hex) {
-  const clean = hex.replace("#", "");
-  const num = parseInt(clean, 16);
+function easeOutExpo(x) {
+  return x >= 1 ? 1 : 1 - Math.pow(2, -10 * x);
+}
+
+function snapAngle(count, frac, stepRad, quantize) {
+  const eased = quantize ? Math.floor(frac * 3) / 3 : easeOutExpo(Math.min(1, frac * 2.4));
+  return (count - 1 + eased) * stepRad;
+}
+
+function getEffectiveColors(palette, invert) {
+  if (!invert) {
+    return {
+      bg: palette.bg,
+      surface: palette.surface,
+      ink: palette.ink,
+      muted: palette.muted,
+      grid: palette.grid,
+      accent1: palette.accent1,
+      accent2: palette.accent2,
+      accent3: palette.accent3,
+    };
+  }
   return {
-    r: (num >> 16) & 255,
-    g: (num >> 8) & 255,
-    b: num & 255,
+    bg: palette.invertBg,
+    surface: palette.invertBg,
+    ink: palette.invertInk,
+    muted: palette.muted,
+    grid: palette.grid,
+    accent1: palette.accent2,
+    accent2: palette.accent1,
+    accent3: palette.invertInk,
   };
 }
 
-function rgba(hex, alpha) {
-  const { r, g, b } = hexToRgb(hex);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-// Persistent starfield for Neon Halo
-const STARS = Array.from({ length: 90 }, (_, i) => ({
-  angle: (i * 2.39996) % (Math.PI * 2),
-  dist: 0.1 + ((i * 37) % 100) / 100,
-  size: 0.8 + ((i * 17) % 10) / 5,
-  speed: 0.08 + ((i * 29) % 100) / 350,
-}));
-
-// --- Offscreen WebGL shader helper for GLSL Plasma scene ---
-class GlslRenderer {
-  constructor() {
-    this.canvas = document.createElement("canvas");
-    this.gl = this.canvas.getContext("webgl", { alpha: false, antialias: false });
-    this.ready = false;
-    if (this.gl) {
-      this.init();
-    }
-  }
-
-  init() {
-    const gl = this.gl;
-    const vsSrc = `
-      attribute vec2 a_pos;
-      varying vec2 v_uv;
-      void main() {
-        v_uv = a_pos * 0.5 + 0.5;
-        gl_Position = vec4(a_pos, 0.0, 1.0);
-      }
-    `;
-    const fsSrc = `
-      precision mediump float;
-      varying vec2 v_uv;
-      uniform vec2 u_res;
-      uniform float u_time;
-      uniform float u_bass;
-      uniform float u_mid;
-      uniform float u_high;
-      uniform vec3 u_c1;
-      uniform vec3 u_c2;
-      uniform vec3 u_c3;
-
-      void main() {
-        vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
-        float r = length(p);
-        float a = atan(p.y, p.x);
-
-        float twist = a + sin(r * 5.0 - u_time * 1.4) * (0.6 + u_mid * 1.1);
-        float tunnel = 0.35 / (r + 0.12) + u_time * (0.9 + u_bass * 0.8);
-
-        float rings = sin(tunnel * 6.0) * 0.5 + 0.5;
-        float spokes = cos(twist * 6.0 + u_time * 0.7) * 0.5 + 0.5;
-        float wave = sin(p.x * 8.0 + u_time * 2.0) * cos(p.y * 8.0 - u_time * 1.6);
-
-        float glow = exp(-r * (2.6 - u_bass * 1.1));
-        vec3 col = mix(u_c1, u_c2, rings * 0.7 + wave * 0.25);
-        col = mix(col, u_c3, pow(spokes * rings, 2.0) * (0.55 + u_high * 0.7));
-
-        float vignette = smoothstep(1.35, 0.2, r);
-        col = col * (0.28 + glow * (0.85 + u_bass * 0.9)) * vignette;
-        col += u_c3 * exp(-abs(r - (0.26 + u_bass * 0.12)) * 26.0) * (0.6 + u_high * 0.8);
-
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `;
-
-    const compile = (type, src) => {
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        return null;
-      }
-      return sh;
-    };
-
-    const vs = compile(gl.VERTEX_SHADER, vsSrc);
-    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-    if (!vs || !fs) return;
-
-    const prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-
-    this.prog = prog;
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-
-    const loc = gl.getAttribLocation(prog, "a_pos");
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-    this.uRes = gl.getUniformLocation(prog, "u_res");
-    this.uTime = gl.getUniformLocation(prog, "u_time");
-    this.uBass = gl.getUniformLocation(prog, "u_bass");
-    this.uMid = gl.getUniformLocation(prog, "u_mid");
-    this.uHigh = gl.getUniformLocation(prog, "u_high");
-    this.uC1 = gl.getUniformLocation(prog, "u_c1");
-    this.uC2 = gl.getUniformLocation(prog, "u_c2");
-    this.uC3 = gl.getUniformLocation(prog, "u_c3");
-    this.ready = true;
-  }
-
-  render(w, h, audio, palette) {
-    if (!this.ready) return null;
-    const gl = this.gl;
-    const rw = Math.max(240, Math.min(960, Math.floor(w * 0.75)));
-    const rh = Math.max(160, Math.min(960, Math.floor(h * 0.75)));
-    if (this.canvas.width !== rw || this.canvas.height !== rh) {
-      this.canvas.width = rw;
-      this.canvas.height = rh;
-      gl.viewport(0, 0, rw, rh);
-    }
-
-    const c1 = hexToRgb(palette.primary);
-    const c2 = hexToRgb(palette.secondary);
-    const c3 = hexToRgb(palette.accent);
-
-    gl.useProgram(this.prog);
-    gl.uniform2f(this.uRes, rw, rh);
-    gl.uniform1f(this.uTime, audio.time);
-    gl.uniform1f(this.uBass, audio.bass);
-    gl.uniform1f(this.uMid, audio.mid);
-    gl.uniform1f(this.uHigh, audio.high);
-    gl.uniform3f(this.uC1, c1.r / 255, c1.g / 255, c1.b / 255);
-    gl.uniform3f(this.uC2, c2.r / 255, c2.g / 255, c2.b / 255);
-    gl.uniform3f(this.uC3, c3.r / 255, c3.g / 255, c3.b / 255);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-    return this.canvas;
-  }
-}
-
-let glslRenderer = null;
-
-function drawOverlayText(ctx, w, h, audio, palette, state) {
-  if (!state.showOverlay) return;
-  const minDim = Math.min(w, h);
-  const pad = Math.max(16, minDim * 0.045);
-
-  // Subtle top HUD
+function drawRegistrationMarks(ctx, x, y, w, h, color) {
+  const s = 6;
   ctx.save();
-  ctx.fillStyle = rgba(palette.text, 0.65);
-  ctx.font = `600 ${Math.max(10, Math.floor(minDim * 0.022))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  const corners = [
+    [x, y],
+    [x + w, y],
+    [x, y + h],
+    [x + w, y + h],
+  ];
+  for (const [cx, cy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(cx - s, cy);
+    ctx.lineTo(cx + s, cy);
+    ctx.moveTo(cx, cy - s);
+    ctx.lineTo(cx, cy + s);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawGraphicFrameHUD(ctx, w, h, r, c, state, actLabel) {
+  if (!state.showHud) return;
+  const minDim = Math.min(w, h);
+  const pad = Math.max(14, Math.round(minDim * 0.04));
+  const innerW = w - pad * 2;
+  const innerH = h - pad * 2;
+
+  ctx.save();
+  // Outer hairline frame + registration marks
+  ctx.strokeStyle = c.grid;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pad, pad, innerW, innerH);
+  drawRegistrationMarks(ctx, pad, pad, innerW, innerH, c.ink);
+
+  const fontSize = Math.max(9, Math.min(12, Math.floor(minDim * 0.023)));
+  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.fillStyle = c.ink;
+
+  // Top-left: Title + Act
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  const mm = String(Math.floor(audio.time / 60)).padStart(2, "0");
-  const ss = String(Math.floor(audio.time % 60)).padStart(2, "0");
-  const ms = String(Math.floor((audio.time % 1) * 100)).padStart(2, "0");
-  ctx.fillText(`REC ${mm}:${ss}.${ms}`, pad, pad);
+  const titleText = (state.title || "VISIBLE RHYTHM").toUpperCase();
+  ctx.fillText(`${titleText}  //  ${actLabel}`, pad + 8, pad + 7);
 
+  // Top-right: Bar / Beat / Step / BPM
   ctx.textAlign = "right";
-  ctx.fillText(audio.isSimulated ? "PREVIEW" : "LIVE AUDIO", w - pad, pad);
+  const barStr = String(r.bar + 1).padStart(2, "0");
+  const stepStr = String(r.step + 1).padStart(2, "0");
+  ctx.fillText(`BAR ${barStr}  ST ${stepStr}  ${Math.round(r.bpm)} BPM`, w - pad - 8, pad + 7);
 
-  // Active lyric / caption at bottom
-  const lyrics = state.lyrics || [];
-  const loopT = lyrics.length > 0 ? audio.time % (lyrics[lyrics.length - 1].end || 16) : 0;
-  const activeCue = lyrics.find((c) => loopT >= c.start && loopT < c.end);
+  // Bottom 16-step visual drum score bar (silent rhythmic score)
+  const stripH = Math.max(6, Math.min(10, Math.floor(minDim * 0.018)));
+  const stripY = h - pad - stripH - 7;
+  const stripX = pad + 8;
+  const stripW = innerW - 16;
+  const cellGap = 3;
+  const cellW = (stripW - cellGap * 15) / 16;
 
-  const titleSize = Math.max(15, Math.floor(minDim * 0.052));
-  const subSize = Math.max(11, Math.floor(minDim * 0.026));
+  for (let i = 0; i < 16; i++) {
+    const cx = stripX + i * (cellW + cellGap);
+    const active = i === r.step;
+    const hasKick = r.pattern.kick[i];
+    const hasSnare = r.pattern.snare[i];
 
-  ctx.textAlign = "center";
-  ctx.textBaseline = "bottom";
-
-  if (activeCue) {
-    ctx.fillStyle = rgba(palette.text, 0.92);
-    ctx.shadowColor = rgba(palette.primary, 0.7);
-    ctx.shadowBlur = 12;
-    ctx.font = `700 ${subSize}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(activeCue.text, w / 2, h - pad);
+    ctx.fillStyle = active
+      ? c.accent1
+      : hasSnare
+      ? c.accent2
+      : hasKick
+      ? c.ink
+      : c.grid;
+    const hScale = active ? 1.0 : hasKick || hasSnare ? 0.65 : 0.35;
+    const ch = Math.max(2, stripH * hScale);
+    ctx.fillRect(cx, stripY + (stripH - ch), cellW, ch);
   }
 
-  // Title slightly above caption
-  ctx.shadowBlur = 18;
-  ctx.shadowColor = rgba(palette.secondary, 0.55);
-  ctx.fillStyle = palette.text;
-  const pulseScale = 1 + audio.beat * 0.035;
+  ctx.restore();
+}
+
+// ============================================================================
+// ACT 01: PRIMITIVE SEQ (マル・サンカク・シカク — Visual Drum Machine / Ack! MV)
+// ============================================================================
+function drawPrimitiveSeq(ctx, w, h, r, c, state) {
+  ctx.fillStyle = c.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const minDim = Math.min(w, h);
+  const pad = Math.max(14, Math.round(minDim * 0.04));
+  const topSafe = state.showHud ? pad + 26 : pad;
+  const botSafe = state.showHud ? pad + 26 : pad;
+  const areaX = pad + 10;
+  const areaY = topSafe;
+  const areaW = w - (pad + 10) * 2;
+  const areaH = h - topSafe - botSafe;
+
+  // Grid resolution controlled by user density parameter
+  const baseCols = w >= h ? 6 : 4;
+  const cols = Math.max(3, Math.round(baseCols * (0.65 + state.density * 0.55)));
+  const rows = Math.max(3, Math.round((cols * areaH) / Math.max(1, areaW)));
+  const cellW = areaW / cols;
+  const cellH = areaH / rows;
+  const cellMin = Math.min(cellW, cellH);
+
+  // Subtle architectural grid hairlines
   ctx.save();
-  ctx.translate(w / 2, h - pad - subSize * 1.9);
-  ctx.scale(pulseScale, pulseScale);
-  ctx.font = `800 ${titleSize}px system-ui, -apple-system, sans-serif`;
-  ctx.fillText(state.title || "MIDNIGHT PULSE", 0, 0);
+  ctx.strokeStyle = c.grid;
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= cols; i++) {
+    const gx = areaX + i * cellW;
+    ctx.beginPath();
+    ctx.moveTo(gx, areaY);
+    ctx.lineTo(gx, areaY + areaH);
+    ctx.stroke();
+  }
+  for (let j = 0; j <= rows; j++) {
+    const gy = areaY + j * cellH;
+    ctx.beginPath();
+    ctx.moveTo(areaX, gy);
+    ctx.lineTo(areaX + areaW, gy);
+    ctx.stroke();
+  }
   ctx.restore();
 
+  // Draw primitive geometric glyph in each cell driven by silent drum tracks
+  const phaseShift = Math.floor(r.kickCount / 2) + r.bar * 3;
+  const triAngle = snapAngle(r.snareCount, r.stepFrac, Math.PI / 2, state.quantize);
+  const crossAngle = snapAngle(r.percCount, r.stepFrac, Math.PI / 4, state.quantize);
+
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const idx = row * cols + col;
+      const cx = areaX + (col + 0.5) * cellW;
+      const cy = areaY + (row + 0.5) * cellH;
+
+      // Deterministic rhythm mapping per cell
+      const shapeType = (idx + phaseShift) % 4; // 0: Circle, 1: Triangle, 2: Square, 3: Half/Cross
+      const isStepLit = (idx % 16) === r.step;
+      const isAccentCell = (idx + r.bar * 5) % 7 === 0;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      if (isStepLit) {
+        ctx.fillStyle = c.surface;
+        ctx.fillRect(-cellW * 0.48, -cellH * 0.48, cellW * 0.96, cellH * 0.96);
+      }
+
+      if (shapeType === 0) {
+        // CIRCLE (Kick-driven crisp scale + concentric ring)
+        const rad = cellMin * (0.22 + r.kick * 0.16);
+        ctx.fillStyle = isStepLit ? c.accent1 : isAccentCell ? c.accent2 : c.ink;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (r.hat > 0.25) {
+          ctx.strokeStyle = c.ink;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, cellMin * 0.41, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (shapeType === 1) {
+        // TRIANGLE (Snare-driven 90-degree snap rotation)
+        ctx.rotate(triAngle + (idx % 4) * (Math.PI / 2));
+        const s = cellMin * (0.31 + r.snare * 0.08);
+        ctx.fillStyle = isAccentCell ? c.accent1 : c.ink;
+        ctx.beginPath();
+        ctx.moveTo(-s, -s);
+        ctx.lineTo(s, -s);
+        ctx.lineTo(-s, s);
+        ctx.closePath();
+        ctx.fill();
+      } else if (shapeType === 2) {
+        // SQUARE / SPLIT BAR (Percussion-driven compression & offset)
+        const s = cellMin * 0.34;
+        const split = (0.25 + r.perc * 0.75) * s;
+        ctx.fillStyle = isStepLit ? c.accent2 : c.ink;
+        ctx.fillRect(-s, -split, s * 2, split * 2);
+
+        ctx.strokeStyle = isAccentCell ? c.accent1 : c.ink;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-s, -s, s * 2, s * 2);
+      } else {
+        // CROSS / SEMICIRCLE (Hi-hat & perc micro-articulation)
+        ctx.rotate(crossAngle);
+        const s = cellMin * (0.26 + r.hat * 0.12);
+        ctx.strokeStyle = isAccentCell ? c.accent1 : c.ink;
+        ctx.lineWidth = Math.max(2, cellMin * 0.075);
+        ctx.beginPath();
+        ctx.moveTo(-s, 0);
+        ctx.lineTo(s, 0);
+        ctx.moveTo(0, -s);
+        ctx.lineTo(0, s);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // Bold superimposed primitive focal stamp on bars 2 & 4 (graphic poster layering)
+  if (r.bar % 2 === 1) {
+    const heroR = minDim * (0.19 + r.kick * 0.06);
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+
+    // Cutout frame
+    ctx.fillStyle = c.bg;
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 2;
+    ctx.fillRect(-heroR * 1.15, -heroR * 1.15, heroR * 2.3, heroR * 2.3);
+    ctx.strokeRect(-heroR * 1.15, -heroR * 1.15, heroR * 2.3, heroR * 2.3);
+
+    // Inner primitive trio overlapping
+    const mode = r.beat % 3;
+    if (mode === 0) {
+      ctx.fillStyle = c.accent1;
+      ctx.beginPath();
+      ctx.arc(0, 0, heroR * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(-heroR * 0.35, -heroR * 0.35, heroR * 0.7, heroR * 0.7);
+    } else if (mode === 1) {
+      ctx.rotate(triAngle);
+      ctx.fillStyle = c.ink;
+      ctx.beginPath();
+      ctx.moveTo(0, -heroR * 0.88);
+      ctx.lineTo(heroR * 0.84, heroR * 0.68);
+      ctx.lineTo(-heroR * 0.84, heroR * 0.68);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = c.accent2;
+      ctx.beginPath();
+      ctx.arc(0, heroR * 0.16, heroR * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = c.accent2;
+      ctx.fillRect(-heroR * 0.82, -heroR * 0.82, heroR * 1.64, heroR * 0.74);
+      ctx.fillStyle = c.ink;
+      ctx.fillRect(-heroR * 0.82, heroR * 0.08, heroR * 1.64, heroR * 0.74);
+    }
+    ctx.restore();
+  }
+}
+
+// ============================================================================
+// ACT 02: MODULAR GRID (分割と反復 — Automatic Music Video Generator System)
+// ============================================================================
+function drawModularGrid(ctx, w, h, r, c, state) {
+  ctx.fillStyle = c.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const minDim = Math.min(w, h);
+  const pad = Math.max(14, Math.round(minDim * 0.04));
+  const topSafe = state.showHud ? pad + 26 : pad;
+  const botSafe = state.showHud ? pad + 26 : pad;
+  const x0 = pad + 8;
+  const y0 = topSafe;
+  const aw = w - (pad + 8) * 2;
+  const ah = h - topSafe - botSafe;
+
+  // Dynamic Swiss proportional splits driven by kick/snare/perc
+  const splitSeed = (r.bar * 4 + r.beat) % 4;
+  const kx = 0.32 + 0.18 * Math.sin(splitSeed * 1.6 + r.kick * 1.2);
+  const kx2 = 0.68 + 0.14 * Math.cos(splitSeed * 1.1 - r.snare * 1.1);
+  const ky = 0.42 + 0.16 * Math.cos(splitSeed * 1.4 + r.perc * 1.3);
+
+  const colEdges = [x0, x0 + aw * kx, x0 + aw * kx2, x0 + aw];
+  const rowEdges = [y0, y0 + ah * ky, y0 + ah];
+
+  const panels = [];
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 3; col++) {
+      panels.push({
+        x: colEdges[col],
+        y: rowEdges[row],
+        w: colEdges[col + 1] - colEdges[col],
+        h: rowEdges[row + 1] - rowEdges[row],
+        id: row * 3 + col,
+      });
+    }
+  }
+
+  for (const p of panels) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(p.x, p.y, p.w, p.h);
+    ctx.clip();
+
+    const m = Math.min(p.w, p.h);
+    const modType = (p.id + r.bar) % 6;
+
+    if (modType === 0) {
+      // Diagonal architectural stripes scrolling with step
+      ctx.fillStyle = c.surface;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      const spacing = Math.max(8, Math.round(18 - state.density * 8));
+      const offset = ((r.stepFloat * 4) % spacing);
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = Math.max(1.5, spacing * 0.28);
+      for (let d = -p.h; d < p.w + p.h; d += spacing) {
+        ctx.beginPath();
+        ctx.moveTo(p.x + d + offset, p.y);
+        ctx.lineTo(p.x + d - p.h + offset, p.y + p.h);
+        ctx.stroke();
+      }
+    } else if (modType === 1) {
+      // Concentric target rings reacting to kick
+      const cx = p.x + p.w / 2;
+      const cy = p.y + p.h / 2;
+      const rings = Math.max(3, Math.round(4 + state.density * 4));
+      for (let i = rings; i >= 1; i--) {
+        const rad = (m * 0.45 * i) / rings * (0.82 + r.kick * 0.24);
+        ctx.fillStyle = i % 2 === 0 ? c.ink : c.bg;
+        if (i === 1) ctx.fillStyle = c.accent1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (modType === 2) {
+      // Bold typographic beat counter block
+      ctx.fillStyle = r.snare > 0.45 ? c.accent2 : c.ink;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = c.bg;
+      const fs = Math.max(22, Math.floor(m * 0.52));
+      ctx.font = `800 ${fs}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const label = `${String(r.bar + 1).padStart(2, "0")}.${r.beat + 1}`;
+      ctx.fillText(label, p.x + p.w / 2, p.y + p.h / 2);
+    } else if (modType === 3) {
+      // 4x4 step matrix visual drum grid
+      const cols = 4;
+      const rows = 4;
+      const cw = p.w / cols;
+      const ch = p.h / rows;
+      for (let i = 0; i < 16; i++) {
+        const gx = p.x + (i % 4) * cw;
+        const gy = p.y + Math.floor(i / 4) * ch;
+        const lit = i === r.step;
+        const trig = r.pattern.kick[i] || r.pattern.snare[i] || r.pattern.perc[i];
+        ctx.fillStyle = lit ? c.accent1 : trig ? c.ink : c.bg;
+        ctx.fillRect(gx + 2, gy + 2, Math.max(2, cw - 4), Math.max(2, ch - 4));
+      }
+    } else if (modType === 4) {
+      // Rotating geometric vector clock / needle
+      const cx = p.x + p.w / 2;
+      const cy = p.y + p.h / 2;
+      const rad = m * 0.4;
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const ang = snapAngle(r.stepIndexAbs, r.stepFrac, Math.PI / 8, state.quantize);
+      ctx.strokeStyle = c.accent1;
+      ctx.lineWidth = Math.max(3, m * 0.06);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad);
+      ctx.stroke();
+
+      ctx.fillStyle = c.ink;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(3, m * 0.06), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Stepped vertical harmonic bars
+      const count = Math.max(6, Math.round(8 + state.density * 10));
+      const bw = p.w / count;
+      for (let i = 0; i < count; i++) {
+        const u = i / count;
+        const wave = Math.abs(Math.sin(u * Math.PI * 2 + r.stepFloat * 0.5));
+        const bh = p.h * (0.18 + wave * (0.45 + r.kick * 0.35));
+        ctx.fillStyle = i % 3 === 0 ? c.accent2 : c.ink;
+        ctx.fillRect(p.x + i * bw + 1, p.y + p.h - bh, Math.max(1, bw - 2), bh);
+      }
+    }
+
+    ctx.restore();
+
+    // Crisp architectural panel border
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(p.x, p.y, p.w, p.h);
+  }
+}
+
+// ============================================================================
+// ACT 03: DYNAMISM (物理法則と形態変化 — MOUNTAIN(DYNAMISM))
+// ============================================================================
+function drawDynamism(ctx, w, h, r, c, state) {
+  ctx.fillStyle = c.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const minDim = Math.min(w, h);
+  const pad = Math.max(14, Math.round(minDim * 0.04));
+  const topSafe = state.showHud ? pad + 26 : pad;
+  const botSafe = state.showHud ? pad + 26 : pad;
+  const x0 = pad + 8;
+  const y0 = topSafe;
+  const aw = w - (pad + 8) * 2;
+  const ah = h - topSafe - botSafe;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, aw, ah);
+  ctx.clip();
+
+  // Background vertical reference ticks
+  ctx.strokeStyle = c.grid;
+  ctx.lineWidth = 1;
+  const vLines = 12;
+  for (let i = 1; i < vLines; i++) {
+    const gx = x0 + (aw * i) / vLines;
+    ctx.beginPath();
+    ctx.moveTo(gx, y0);
+    ctx.lineTo(gx, y0 + ah);
+    ctx.stroke();
+  }
+
+  // Parametric terraced mountain / acoustic-rule layers
+  const layers = Math.max(5, Math.round(6 + state.density * 7));
+  const samples = 48;
+  const phase = r.time * (1.2 + state.density * 0.5) + r.kickCount * 0.35;
+  const paletteCycle = [c.ink, c.accent1, c.surface, c.accent2, c.ink, c.bg];
+
+  for (let l = 0; l < layers; l++) {
+    const tLayer = l / layers;
+    const baseY = y0 + ah * (0.16 + tLayer * 0.78);
+    const amp = ah * (0.09 + r.kick * 0.09 + r.perc * 0.05) * (1 - tLayer * 0.35);
+    const freq = 1.6 + (l % 3) * 0.9 + state.density * 0.8;
+    const skew = (r.snare - 0.3) * 1.4;
+
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + ah);
+    for (let s = 0; s <= samples; s++) {
+      const u = s / samples;
+      const px = x0 + u * aw;
+      // Sharp faceted triangular/stepped ridge geometry (MOUNTAIN aesthetic)
+      const rawWave =
+        Math.sin(u * Math.PI * freq + phase + l * 0.7) * 0.65 +
+        Math.cos(u * Math.PI * (freq * 2.1) - phase * 0.8 + skew) * 0.35;
+      const quantizedWave = state.quantize
+        ? Math.round(rawWave * 4) / 4
+        : Math.sign(rawWave) * Math.pow(Math.abs(rawWave), 0.75);
+      const envelope = Math.sin(u * Math.PI); // mountain peak silhouette
+      const py = baseY - quantizedWave * amp * (0.35 + envelope * 0.95);
+      ctx.lineTo(px, py);
+    }
+    ctx.lineTo(x0 + aw, y0 + ah);
+    ctx.closePath();
+
+    ctx.fillStyle = paletteCycle[l % paletteCycle.length];
+    ctx.fill();
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = l === layers - 1 ? 2 : 1.25;
+    ctx.stroke();
+  }
+
+  // Crisp parametric coordinate readout badge inside canvas
+  const boxW = Math.min(156, aw * 0.44);
+  const boxH = 32;
+  ctx.fillStyle = c.bg;
+  ctx.strokeStyle = c.ink;
+  ctx.lineWidth = 1.25;
+  ctx.fillRect(x0 + 8, y0 + 8, boxW, boxH);
+  ctx.strokeRect(x0 + 8, y0 + 8, boxW, boxH);
+
+  ctx.fillStyle = c.ink;
+  ctx.font = `600 9px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(`LAYERS:${String(layers).padStart(2, "0")} AMP:${r.kick.toFixed(2)}`, x0 + 14, y0 + 13);
+  ctx.fillStyle = c.accent1;
+  ctx.fillText(`PHASE:${(phase % 9.99).toFixed(2)} RULE:DYN`, x0 + 14, y0 + 25);
+
+  ctx.restore();
+}
+
+// ============================================================================
+// ACT 04: KINETIC SCORE (ゾートロープ＆視覚楽譜 — Zoetrope / Graphic Window)
+// ============================================================================
+function drawKineticScore(ctx, w, h, r, c, state) {
+  ctx.fillStyle = c.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const minDim = Math.min(w, h);
+  const pad = Math.max(14, Math.round(minDim * 0.04));
+  const cx = w / 2;
+  const cy = h / 2;
+
+  // Architectural cross axes
+  ctx.save();
+  ctx.strokeStyle = c.grid;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, cy);
+  ctx.lineTo(w - pad, cy);
+  ctx.moveTo(cx, pad);
+  ctx.lineTo(cx, h - pad);
+  ctx.stroke();
+  ctx.restore();
+
+  // Zoetrope 16-sector kinetic dial
+  const outerR = minDim * (0.34 + r.kick * 0.035);
+  const midR = outerR * 0.64;
+  const innerR = outerR * 0.28;
+  const sectors = 16;
+  const baseRot = snapAngle(r.bar * 4 + r.beat, r.beatFrac, Math.PI / 8, state.quantize);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(baseRot);
+
+  for (let i = 0; i < sectors; i++) {
+    const a0 = (i / sectors) * Math.PI * 2;
+    const a1 = ((i + 1) / sectors) * Math.PI * 2;
+    const isCurr = i === r.step;
+    const isKick = r.pattern.kick[i];
+    const isSnare = r.pattern.snare[i];
+    const isPerc = r.pattern.perc[i];
+
+    // Outer zoetrope ring wedges
+    ctx.beginPath();
+    ctx.arc(0, 0, outerR, a0, a1);
+    ctx.arc(0, 0, midR, a1, a0, true);
+    ctx.closePath();
+
+    if (isCurr) {
+      ctx.fillStyle = c.accent1;
+      ctx.fill();
+    } else if (isSnare) {
+      ctx.fillStyle = c.accent2;
+      ctx.fill();
+    } else if (isKick) {
+      ctx.fillStyle = c.ink;
+      ctx.fill();
+    } else {
+      ctx.fillStyle = i % 2 === 0 ? c.surface : c.bg;
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Inner rhythmic teeth
+    if (isPerc || isCurr) {
+      const midA = (a0 + a1) / 2;
+      ctx.fillStyle = isCurr ? c.ink : c.accent1;
+      ctx.beginPath();
+      ctx.arc(
+        Math.cos(midA) * ((midR + innerR) * 0.5),
+        Math.sin(midA) * ((midR + innerR) * 0.5),
+        Math.max(3, outerR * (isCurr ? 0.065 : 0.038)),
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+  }
+
+  // Center core cutout with crisp step numeral
+  ctx.fillStyle = c.bg;
+  ctx.strokeStyle = c.ink;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, innerR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.rotate(-baseRot);
+  ctx.fillStyle = c.ink;
+  ctx.font = `800 ${Math.max(18, Math.floor(innerR * 0.95))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(r.step + 1).padStart(2, "0"), 0, 1);
+  ctx.restore();
+
+  // Flanking graphic ticker bars on left & right margins (visible on 16:9 and balanced on 9:16)
+  const barN = Math.max(6, Math.round(8 + state.density * 8));
+  const barSpan = minDim * 0.55;
+  const startY = cy - barSpan / 2;
+  const gap = barSpan / barN;
+
+  ctx.save();
+  for (let i = 0; i < barN; i++) {
+    const by = startY + i * gap;
+    const active = ((i + r.step) % 4) === 0;
+    const len = minDim * (active ? 0.08 + r.hat * 0.05 : 0.03);
+    ctx.fillStyle = active ? c.accent1 : c.ink;
+    ctx.fillRect(pad + 12, by, len, Math.max(2, gap * 0.35));
+    ctx.fillRect(w - pad - 12 - len, by, len, Math.max(2, gap * 0.35));
+  }
+  ctx.restore();
+}
+
+// Sharp architectural shutter transition between AUTO MV acts
+function drawShutterTransition(ctx, w, h, progress, c) {
+  if (progress <= 0 || progress >= 1) return;
+  const ease = Math.sin(progress * Math.PI);
+  const strips = 8;
+  const sh = h / strips;
+  ctx.save();
+  ctx.fillStyle = c.ink;
+  for (let i = 0; i < strips; i++) {
+    const sliceW = w * ease * (i % 2 === 0 ? 1 : 0.85);
+    const sx = i % 2 === 0 ? 0 : w - sliceW;
+    ctx.fillRect(sx, i * sh, sliceW, sh + 1);
+  }
   ctx.restore();
 }
 
 export const SCENES = [
   {
-    id: "neonSpectrum",
-    name: "Neon Halo",
-    draw(ctx, w, h, audio, palette, state) {
-      // Background gradient
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, palette.bgTop);
-      bg.addColorStop(1, palette.bgBottom);
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
+    id: "autoMv",
+    name: "AUTO MV",
+    draw(ctx, w, h, r, palette, state) {
+      const invert = state.polarityFlash && (r.isBarAccent || r.isStrobeAccent);
+      const c = getEffectiveColors(palette, invert);
 
-      const cx = w / 2;
-      const cy = h * 0.46;
-      const minDim = Math.min(w, h);
+      const act = r.section; // 0..3 across 16 bars
+      const actMeta = [
+        { label: "ACT 01 / PRIMITIVE", fn: drawPrimitiveSeq },
+        { label: "ACT 02 / MODULAR GRID", fn: drawModularGrid },
+        { label: "ACT 03 / DYNAMISM", fn: drawDynamism },
+        { label: "ACT 04 / KINETIC SCORE", fn: drawKineticScore },
+      ][act];
 
-      // Ambient radial glow
-      const glowR = minDim * (0.34 + audio.bass * 0.22);
-      const rad = ctx.createRadialGradient(cx, cy, minDim * 0.03, cx, cy, glowR);
-      rad.addColorStop(0, rgba(palette.primary, 0.34 + audio.beat * 0.25));
-      rad.addColorStop(0.55, rgba(palette.secondary, 0.14));
-      rad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = rad;
-      ctx.fillRect(0, 0, w, h);
+      actMeta.fn(ctx, w, h, r, c, state);
 
-      // Starfield particles
-      ctx.save();
-      for (let i = 0; i < STARS.length; i++) {
-        const s = STARS[i];
-        const d = ((s.dist + audio.time * s.speed * (0.7 + audio.energy * 1.4)) % 1.0);
-        const r = d * Math.hypot(w, h) * 0.55;
-        const x = cx + Math.cos(s.angle + audio.time * 0.08) * r;
-        const y = cy + Math.sin(s.angle + audio.time * 0.08) * r;
-        ctx.fillStyle = rgba(i % 2 === 0 ? palette.primary : palette.accent, d * 0.75);
-        ctx.beginPath();
-        ctx.arc(x, y, s.size * (0.6 + d * 0.9), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // Circular symmetric spectrum bars
-      const bars = 64;
-      const baseR = minDim * (0.17 + audio.bass * 0.035);
-      const maxLen = minDim * 0.22;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(audio.time * 0.12);
-      for (let i = 0; i < bars; i++) {
-        const mirrorIdx = i < bars / 2 ? i : bars - 1 - i;
-        const bin = Math.floor((mirrorIdx / (bars / 2)) * (audio.freq.length * 0.65));
-        const val = (audio.freq[bin] || 0) / 255;
-        const len = Math.max(4, Math.pow(val, 1.35) * maxLen);
-        const angle = (i / bars) * Math.PI * 2;
-
-        const x0 = Math.cos(angle) * baseR;
-        const y0 = Math.sin(angle) * baseR;
-        const x1 = Math.cos(angle) * (baseR + len);
-        const y1 = Math.sin(angle) * (baseR + len);
-
-        ctx.strokeStyle = i % 2 === 0 ? palette.primary : palette.secondary;
-        ctx.lineWidth = Math.max(2, minDim * 0.0065);
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-
-        // Floating tip spark
-        if (val > 0.35) {
-          const xt = Math.cos(angle) * (baseR + len + 7);
-          const yt = Math.sin(angle) * (baseR + len + 7);
-          ctx.fillStyle = palette.accent;
-          ctx.beginPath();
-          ctx.arc(xt, yt, Math.max(1.5, minDim * 0.004), 0, Math.PI * 2);
-          ctx.fill();
-        }
+      // Clean 1-step shutter wipe entering each new 4-bar act
+      if (r.bar % 4 === 0 && r.step === 0 && r.stepFrac < 0.85) {
+        drawShutterTransition(ctx, w, h, r.stepFrac / 0.85, c);
       }
 
-      // Inner halo ring
-      ctx.strokeStyle = rgba(palette.accent, 0.75);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, baseR * 0.86, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // Waveform ribbon across center
-      ctx.save();
-      ctx.strokeStyle = rgba(palette.text, 0.75);
-      ctx.lineWidth = Math.max(1.5, minDim * 0.004);
-      ctx.beginPath();
-      const waveLen = audio.wave.length;
-      for (let i = 0; i < waveLen; i++) {
-        const x = (i / (waveLen - 1)) * w;
-        const v = (audio.wave[i] - 128) / 128;
-        const y = cy + v * minDim * (0.09 + audio.mid * 0.08);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      ctx.restore();
-
-      drawOverlayText(ctx, w, h, audio, palette, state);
+      drawGraphicFrameHUD(ctx, w, h, r, c, state, actMeta.label);
     },
   },
-
   {
-    id: "cyberGrid",
-    name: "Cyber Horizon",
-    draw(ctx, w, h, audio, palette, state) {
-      const horizonY = h * 0.52;
-      const minDim = Math.min(w, h);
-
-      // Sky gradient
-      const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
-      sky.addColorStop(0, palette.bgTop);
-      sky.addColorStop(1, palette.bgBottom);
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, horizonY);
-
-      // Ground gradient
-      const ground = ctx.createLinearGradient(0, horizonY, 0, h);
-      ground.addColorStop(0, rgba(palette.secondary, 0.25));
-      ground.addColorStop(0.35, palette.bgTop);
-      ground.addColorStop(1, "#020308");
-      ctx.fillStyle = ground;
-      ctx.fillRect(0, horizonY, w, h - horizonY);
-
-      // Retro segmented sun
-      const sunR = minDim * (0.21 + audio.bass * 0.035);
-      const sunX = w / 2;
-      const sunY = horizonY - sunR * 0.22;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-      ctx.clip();
-
-      const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
-      sunGrad.addColorStop(0, palette.accent);
-      sunGrad.addColorStop(0.5, palette.secondary);
-      sunGrad.addColorStop(1, palette.primary);
-      ctx.fillStyle = sunGrad;
-      ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
-
-      // Horizontal retro slice cutouts
-      ctx.fillStyle = palette.bgBottom;
-      for (let i = 0; i < 6; i++) {
-        const sliceY = sunY + sunR * (0.05 + i * 0.15);
-        const sliceH = Math.max(2, sunR * (0.02 + i * 0.012));
-        ctx.fillRect(sunX - sunR, sliceY, sunR * 2, sliceH);
-      }
-      ctx.restore();
-
-      // Horizon spectrum equalizer
-      const barCount = 48;
-      const barW = w / barCount;
-      for (let i = 0; i < barCount; i++) {
-        const distCenter = Math.abs(i - (barCount - 1) / 2) / (barCount / 2);
-        const bin = Math.floor(distCenter * audio.freq.length * 0.55);
-        const val = (audio.freq[bin] || 0) / 255;
-        const barH = val * h * 0.22;
-        ctx.fillStyle = rgba(palette.primary, 0.65);
-        ctx.fillRect(i * barW + 1, horizonY - barH, Math.max(1, barW - 2), barH);
-      }
-
-      // 3D Perspective scrolling grid
-      ctx.save();
-      ctx.strokeStyle = rgba(palette.secondary, 0.72);
-      ctx.lineWidth = 1.4;
-
-      // Vertical receding lines
-      const cols = 16;
-      for (let i = -cols; i <= cols; i++) {
-        const xTop = w / 2 + i * (w * 0.032);
-        const xBot = w / 2 + i * (w * 0.17);
-        ctx.beginPath();
-        ctx.moveTo(xTop, horizonY);
-        ctx.lineTo(xBot, h);
-        ctx.stroke();
-      }
-
-      // Horizontal scrolling depth lines
-      const speed = (audio.time * (1.2 + audio.bass * 0.4)) % 1;
-      const rows = 14;
-      for (let r = 0; r < rows; r++) {
-        const t = (r + speed) / rows;
-        const persp = Math.pow(t, 2.3);
-        const y = horizonY + persp * (h - horizonY);
-        ctx.strokeStyle = rgba(palette.primary, 0.2 + persp * 0.75);
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
-
-      // Bright horizon glow line
-      ctx.strokeStyle = palette.accent;
-      ctx.lineWidth = 2 + audio.beat * 2;
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY);
-      ctx.lineTo(w, horizonY);
-      ctx.stroke();
-      ctx.restore();
-
-      drawOverlayText(ctx, w, h, audio, palette, state);
+    id: "primitiveSeq",
+    name: "PRIMITIVE",
+    draw(ctx, w, h, r, palette, state) {
+      const invert = state.polarityFlash && (r.isBarAccent || r.isStrobeAccent);
+      const c = getEffectiveColors(palette, invert);
+      drawPrimitiveSeq(ctx, w, h, r, c, state);
+      drawGraphicFrameHUD(ctx, w, h, r, c, state, "PRIMITIVE SEQ");
     },
   },
-
   {
-    id: "glslTunnel",
-    name: "GLSL Plasma",
-    draw(ctx, w, h, audio, palette, state) {
-      if (!glslRenderer) {
-        glslRenderer = new GlslRenderer();
-      }
-      const glCanvas = glslRenderer.render(w, h, audio, palette);
-      if (glCanvas) {
-        ctx.drawImage(glCanvas, 0, 0, w, h);
-      } else {
-        // Fallback if WebGL is unavailable
-        const bg = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, Math.max(w, h) * 0.7);
-        bg.addColorStop(0, palette.secondary);
-        bg.addColorStop(0.5, palette.primary);
-        bg.addColorStop(1, palette.bgTop);
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, w, h);
-      }
-
-      // Crisp geometric reticle over the shader
-      const minDim = Math.min(w, h);
-      ctx.save();
-      ctx.translate(w / 2, h / 2);
-      ctx.rotate(-audio.time * 0.25);
-      ctx.strokeStyle = rgba(palette.text, 0.35 + audio.beat * 0.35);
-      ctx.lineWidth = 1.5;
-      const ringR = minDim * (0.24 + audio.bass * 0.08);
-      ctx.setLineDash([minDim * 0.04, minDim * 0.025]);
-      ctx.beginPath();
-      ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      drawOverlayText(ctx, w, h, audio, palette, state);
+    id: "modularGrid",
+    name: "GRID",
+    draw(ctx, w, h, r, palette, state) {
+      const invert = state.polarityFlash && (r.isBarAccent || r.isStrobeAccent);
+      const c = getEffectiveColors(palette, invert);
+      drawModularGrid(ctx, w, h, r, c, state);
+      drawGraphicFrameHUD(ctx, w, h, r, c, state, "MODULAR GRID");
     },
   },
-
   {
-    id: "kineticBars",
-    name: "Editorial Bars",
-    draw(ctx, w, h, audio, palette, state) {
-      const minDim = Math.min(w, h);
-      ctx.fillStyle = palette.bgTop;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle beat flash vignette
-      if (audio.beat > 0.05) {
-        ctx.fillStyle = rgba(palette.primary, audio.beat * 0.14);
-        ctx.fillRect(0, 0, w, h);
-      }
-
-      // Editorial border frame
-      const margin = Math.max(12, minDim * 0.035);
-      ctx.strokeStyle = rgba(palette.text, 0.18);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(margin, margin, w - margin * 2, h - margin * 2);
-
-      // Mirrored high-density rounded spectrum bars
-      const bands = 44;
-      const innerW = w - margin * 4;
-      const gap = Math.max(2, innerW * 0.008);
-      const barW = Math.max(2, (innerW - gap * (bands - 1)) / bands);
-      const midY = h * 0.48;
-      const maxH = h * 0.27;
-
-      for (let i = 0; i < bands; i++) {
-        const bin = Math.floor((i / bands) * audio.freq.length * 0.7);
-        const val = (audio.freq[bin] || 0) / 255;
-        const bh = Math.max(4, Math.pow(val, 1.25) * maxH);
-        const x = margin * 2 + i * (barW + gap);
-
-        const grad = ctx.createLinearGradient(x, midY - bh, x, midY + bh);
-        grad.addColorStop(0, palette.primary);
-        grad.addColorStop(0.5, palette.accent);
-        grad.addColorStop(1, palette.secondary);
-        ctx.fillStyle = grad;
-
-        ctx.beginPath();
-        const r = Math.min(barW / 2, 4);
-        ctx.roundRect(x, midY - bh, barW, bh * 2, r);
-        ctx.fill();
-      }
-
-      // Centerline
-      ctx.strokeStyle = rgba(palette.text, 0.25);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(margin * 2, midY);
-      ctx.lineTo(w - margin * 2, midY);
-      ctx.stroke();
-
-      drawOverlayText(ctx, w, h, audio, palette, state);
+    id: "dynamism",
+    name: "DYNAMISM",
+    draw(ctx, w, h, r, palette, state) {
+      const invert = state.polarityFlash && (r.isBarAccent || r.isStrobeAccent);
+      const c = getEffectiveColors(palette, invert);
+      drawDynamism(ctx, w, h, r, c, state);
+      drawGraphicFrameHUD(ctx, w, h, r, c, state, "DYNAMISM FIELD");
+    },
+  },
+  {
+    id: "kineticScore",
+    name: "SCORE",
+    draw(ctx, w, h, r, palette, state) {
+      const invert = state.polarityFlash && (r.isBarAccent || r.isStrobeAccent);
+      const c = getEffectiveColors(palette, invert);
+      drawKineticScore(ctx, w, h, r, c, state);
+      drawGraphicFrameHUD(ctx, w, h, r, c, state, "KINETIC SCORE");
     },
   },
 ];

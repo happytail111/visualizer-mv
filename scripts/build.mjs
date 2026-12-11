@@ -7,7 +7,7 @@ const rootDir = path.resolve(__dirname, "..");
 
 const moduleFiles = [
   "src/config.js",
-  "src/audio.js",
+  "src/rhythm.js",
   "src/scenes/index.js",
   "src/app.js",
 ];
@@ -39,25 +39,25 @@ fs.mkdirSync(distDir, { recursive: true });
 const artifactOutPath = path.join(distDir, "visualizer-preview.html");
 fs.writeFileSync(artifactOutPath, artifactHtml, "utf8");
 
-// 2. Standalone Web / GitHub Pages build (includes mobile PWA meta tags, dark theme tokens & public Tailwind CDN)
+// 2. Standalone Web / GitHub Pages build (crisp Swiss studio dark chrome)
 const webThemeHead = `  <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#070913" />
+  <meta name="theme-color" content="#0D0D0F" />
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root {
-      --background: #070913;
-      --foreground: #f1f5f9;
-      --card: #101526;
-      --border: #232c47;
-      --primary: #00e5ff;
-      --primary-foreground: #04101c;
-      --secondary: #1b233a;
-      --secondary-foreground: #e2e8f0;
-      --muted-foreground: #94a3b8;
-      --chart-1: #00f0ff;
-      --chart-2: #ff2a85;
-      --chart-3: #a855f7;
+      --background: #0D0D0F;
+      --foreground: #F2F1EC;
+      --card: #141417;
+      --border: #2A2A30;
+      --primary: #F2F1EC;
+      --primary-foreground: #0D0D0F;
+      --secondary: #202026;
+      --secondary-foreground: #DFDED8;
+      --muted-foreground: #8C8B86;
+      --chart-1: #1652F0;
+      --chart-2: #E53524;
+      --chart-3: #F0B800;
     }
     html, body {
       background-color: var(--background);
