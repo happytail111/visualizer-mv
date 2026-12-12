@@ -533,14 +533,15 @@
         <div id="tab-files" class="tab-panel hidden space-y-3">
           <div class="rounded border border-[#E4E4E0] bg-[#FAFAF8] p-2.5 space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-[#1A1A1D]">ローカルフォルダ連携</span>
-              <span id="local-fs-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]">ブラウザ保存</span>
+              <span class="text-xs font-semibold text-[#1A1A1D]">ローカルフォルダ（必須）</span>
+              <span id="local-fs-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-[#FEE2E2] text-[#B91C1C]">未接続</span>
             </div>
             <p class="text-[11px] text-[#525250] leading-relaxed">
-              PCのフォルダを接続すると、projects / blocks（.json + .js）/ audio へローカルファイルとしてリアルタイム自動保存されます。
+              データはすべて接続したPCフォルダに直接保存されます（ブラウザには保存しません）。<br />
+              <code class="text-[10px]">projects/&lt;id&gt;/project.json · blocks/（.json + .js）· audio/</code>
             </p>
             <div class="flex items-center gap-1.5">
-              <button id="local-fs-connect" type="button" class="px-2.5 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] text-white">フォルダを開く</button>
+              <button id="local-fs-connect" type="button" class="px-2.5 py-1.5 rounded text-xs font-medium bg-[#1A1A1D] text-white">フォルダを接続</button>
               <button id="local-fs-reload" type="button" class="hidden px-2.5 py-1.5 rounded text-xs bg-[#EDEDEA] hover:bg-[#E2E2DE] text-[#1A1A1D]">再読込</button>
               <button id="local-fs-disconnect" type="button" class="hidden px-2 py-1.5 rounded text-xs bg-[#EDEDEA] text-[#1A1A1D]">解除</button>
             </div>
@@ -660,6 +661,35 @@
       </div>
     </section>
 
+  </div>
+
+  <!-- LOCAL FOLDER GATE (mandatory: no browser data cache) -->
+  <div id="folder-gate" class="hidden fixed inset-0 z-[80] items-center justify-center bg-[#F5F5F3]/95 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-lg border border-[#E4E4E0] bg-white shadow-xl p-5 space-y-4">
+      <div class="space-y-1">
+        <h2 class="text-base font-semibold text-[#1A1A1D]">ワークスペースフォルダを接続</h2>
+        <p class="text-xs text-[#525250] leading-relaxed">
+          Visualizer Tool はデータをブラウザに保存しません。PCのフォルダを接続すると、そのフォルダを直接読み書きします。
+        </p>
+      </div>
+      <pre class="text-[11px] leading-relaxed bg-[#FAFAF8] border border-[#E4E4E0] rounded p-2.5 text-[#1A1A1D] overflow-x-auto">&lt;選んだフォルダ&gt;/
+└─ projects/
+   └─ &lt;project-id&gt;/
+      ├─ project.json
+      ├─ blocks/   (&lt;id&gt;.json + &lt;id&gt;.js)
+      └─ audio/    (*.wav)</pre>
+      <p class="text-[11px] text-[#737370] leading-relaxed">
+        空のフォルダを選ぶと projects/project-1/ が自動作成されます。旧形式（projects/*.json + blocks/ + audio/）は自動で新形式へ移行します。
+      </p>
+      <div id="gate-unsupported" class="hidden text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded p-2.5 leading-relaxed">
+        このブラウザはフォルダ接続（File System Access API）に対応していません。PCの Chrome / Edge で開いてください。
+      </div>
+      <div class="flex flex-col gap-2">
+        <button id="gate-reconnect-btn" type="button" class="hidden w-full px-3 py-2 rounded text-sm font-medium bg-[#1A1A1D] text-white">前回のフォルダに再接続</button>
+        <button id="gate-pick-btn" type="button" class="w-full px-3 py-2 rounded text-sm font-medium border border-[#1A1A1D] text-[#1A1A1D] bg-white hover:bg-[#FAFAF8]">ワークスペースフォルダを選ぶ</button>
+      </div>
+      <div id="gate-status" class="text-[11px] text-[#525250] min-h-[1em]"></div>
+    </div>
   </div>
 
   <script type="module" src="./app.js"></script>

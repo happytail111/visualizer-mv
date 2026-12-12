@@ -12,7 +12,6 @@ import { AccumulationTimeline, FPS, DT } from "./engine/timeline.js";
 import { Stage3D } from "./engine/stage3d.js";
 import { DawEngine, ThreeBlockRegistry } from "./engine/daw.js";
 import { AudioEngine, drawClipWaveform } from "./engine/audioEngine.js";
-import { createBlankProjectData } from "./project.js";
 import { hydrateProject, resolvePresetRunner, slugifyId, splitPresetFiles } from "./blocks/presets.js";
 import { StudioStore } from "./storage/store.js";
 import { isLocalFsSupported } from "./storage/localFs.js";
@@ -146,6 +145,11 @@ async function initDawStudio() {
   const localFsReload = document.getElementById("local-fs-reload");
   const localFsDisconnect = document.getElementById("local-fs-disconnect");
   const localFsStatus = document.getElementById("local-fs-status");
+  const folderGate = document.getElementById("folder-gate");
+  const gatePickBtn = document.getElementById("gate-pick-btn");
+  const gateReconnectBtn = document.getElementById("gate-reconnect-btn");
+  const gateStatus = document.getElementById("gate-status");
+  const gateUnsupported = document.getElementById("gate-unsupported");
   const projNewBtn = document.getElementById("proj-new-btn");
   const projDupBtn = document.getElementById("proj-dup-btn");
   const projDelBtn = document.getElementById("proj-del-btn");
@@ -184,18 +188,16 @@ async function initDawStudio() {
   loadPaneLayout();
 
   // --- Initialize Storage, Audio Engine & Active Project ---
+  // No browser data cache: projects/blocks/audio are read directly from the connected local folder.
   const store = new StudioStore();
-  await store.init();
-
   const audioEngine = new AudioEngine();
-  const savedAudioRows = await store.loadAllAudioBlobs();
-  for (const row of savedAudioRows) {
-    if (row && row.data) {
-      try {
-        await audioEngine.decodeAndStore(row.id, row.data, row.name);
-      } catch {}
-    }
-  }
+  const decodeAudioFromFolder = async (af) => {
+    if (!af || !af.data) return;
+    try {
+      await audioEngine.decodeAndStore(af.id, af.data, af.name);
+    } catch {}
+  };
+  await store.init(decodeAudioFromFolder);
 
   let frameErrors = [];
   const initialHydrated = hydrateProject(store.getActiveProject(), store.presets);
@@ -511,20 +513,26 @@ async function initDawStudio() {
 
   function formatSavedLabel() {
     if (store.localFs.connected) {
-      return `ローカル: ${store.localFs.folderName}`;
+      return `保存済み: ${store.localFs.folderName}`;
     }
-    return "保存済み";
+    return "未接続（保存されません）";
+  }
+
+  async function persistSafely() {
+    try {
+      await store.persist();
+      saveStatusEl.textContent = formatSavedLabel();
+    } catch (err) {
+      saveStatusEl.textContent = `保存失敗: ${err && err.message ? err.message : String(err)}`;
+    }
   }
 
   function scheduleSave() {
-    saveStatusEl.textContent = "保存中...";
+    saveStatusEl.textContent = store.localFs.connected ? "保存中..." : formatSavedLabel();
     store.putProject(daw.serialize());
     renderProjectPanel();
     if (ui.saveTimer) clearTimeout(ui.saveTimer);
-    ui.saveTimer = setTimeout(async () => {
-      await store.persist();
-      saveStatusEl.textContent = formatSavedLabel();
-    }, 150);
+    ui.saveTimer = setTimeout(persistSafely, 150);
   }
 
   async function saveNow() {
@@ -533,8 +541,7 @@ async function initDawStudio() {
       ui.saveTimer = null;
     }
     store.putProject(daw.serialize());
-    await store.persist();
-    saveStatusEl.textContent = formatSavedLabel();
+    await persistSafely();
   }
 
   function showRuntimeErrors(list) {
@@ -948,8 +955,27 @@ async function initDawStudio() {
     return tr;
   }
 
-  function placePresetOnTrack(presetId, trackId = null, dropBeat = null) {
-    const preset = store.presets[presetId];
+  async function ensureGroupChildrenInActiveProject(preset, depth = 0) {
+    if (!preset || preset.kind !== "group" || !Array.isArray(preset.children) || depth > 8) return;
+    for (const child of preset.children) {
+      if (!child || !child.presetId || store.presets[child.presetId]) continue;
+      const copied = await store.ensurePresetInActiveProject(child.presetId);
+      if (copied) await ensureGroupChildrenInActiveProject(copied, depth + 1);
+    }
+  }
+
+  async function placePresetOnTrack(presetId, trackId = null, dropBeat = null) {
+    let preset = store.presets[presetId];
+    if (!preset) {
+      try {
+        preset = await store.ensurePresetInActiveProject(presetId);
+        if (preset) await ensureGroupChildrenInActiveProject(preset);
+        renderBrowserTree();
+      } catch (err) {
+        showRuntimeErrors([`ブロックのコピーに失敗: ${err && err.message ? err.message : String(err)}`]);
+        return;
+      }
+    }
     if (!preset) return;
     let track = trackId
       ? daw.tracks.find((t) => t.id === trackId && (t.kind || "visual") === "visual")
@@ -1046,9 +1072,8 @@ async function initDawStudio() {
     for (const file of audioFiles) {
       try {
         const buf = await file.arrayBuffer();
-        const audioId = `audio-${file.name}`;
+        const audioId = await store.saveAudioBlob(file.name, buf);
         await audioEngine.decodeAndStore(audioId, buf, file.name);
-        await store.saveAudioBlob(audioId, file.name, buf);
         renderBrowserTree();
         placeAudioOnTrack(audioId, targetTrackId, dropBeat);
       } catch (err) {
@@ -1983,37 +2008,38 @@ async function initDawStudio() {
     browserTreeEl.innerHTML = "";
     const q = (ui.browserFilter || "").trim().toLowerCase();
 
-    // Organize presets into folders: each Project folder and shared blocks/
+    // Organize presets exactly like the local folder: projects/<id>/blocks/ and projects/<id>/audio/
     const folders = new Map();
     const ensureFolder = (key, label, iconType = "folder") => {
       if (!folders.has(key)) folders.set(key, { key, label, iconType, items: [] });
       return folders.get(key);
     };
+    const matches = (preset) => !q || preset.name.toLowerCase().includes(q) || preset.id.toLowerCase().includes(q);
 
-    const allPresets = Object.values(store.presets);
-    for (const preset of allPresets) {
-      if (q && !preset.name.toLowerCase().includes(q) && !(preset.originProjectTitle || "").toLowerCase().includes(q)) {
-        continue;
-      }
-      if (preset.originProjectTitle) {
-        const fKey = `proj:${preset.originProjectId || preset.originProjectTitle}`;
-        ensureFolder(fKey, preset.originProjectTitle).items.push({ kind: "preset", data: preset });
-      } else {
-        ensureFolder("blocks", "blocks").items.push({ kind: "preset", data: preset });
-      }
-    }
+    const activeId = store.activeProjectId;
+    const activeProj = store.projects[activeId];
+    const activeLabel = activeProj ? activeProj.title || activeId : activeId;
 
-    if (allPresets.length === 0 && !q) {
-      ensureFolder("blocks", "blocks");
-    }
+    // 1) Active project's blocks/ folder
+    const activeBlocks = Object.values(store.presets).filter(matches);
+    const activeFolder = ensureFolder("blocks:active", `${activeLabel} / blocks`);
+    activeBlocks.forEach((p) => activeFolder.items.push({ kind: "preset", data: p }));
 
-    // Audio WAV folder
+    // 2) Active project's audio/ folder
     const audioItems = Object.values(store.audioMeta).filter(
       (m) => !q || m.name.toLowerCase().includes(q)
     );
-    if (audioItems.length > 0 || !q) {
-      const af = ensureFolder("audio", "Audio (WAV)", "audio");
-      audioItems.forEach((m) => af.items.push({ kind: "audio", data: m }));
+    const af = ensureFolder("audio:active", `${activeLabel} / audio`, "audio");
+    audioItems.forEach((m) => af.items.push({ kind: "audio", data: m }));
+
+    // 3) Other projects' blocks/ folders (placing copies the block into the active project)
+    for (const [pid, map] of Object.entries(store.presetsByProject)) {
+      if (pid === activeId) continue;
+      const list = Object.values(map || {}).filter(matches);
+      if (list.length === 0) continue;
+      const proj = store.projects[pid];
+      const folder = ensureFolder(`blocks:${pid}`, `${proj ? proj.title || pid : pid} / blocks`);
+      list.forEach((p) => folder.items.push({ kind: "preset", data: p }));
     }
 
     if (folders.size === 0) {
@@ -2076,9 +2102,11 @@ async function initDawStudio() {
         const emptyLine = document.createElement("div");
         emptyLine.className = "px-2 py-1 text-[11px] text-[#9A9A96]";
         emptyLine.textContent =
-          folder.key === "blocks"
-            ? "（フォルダ接続または +JSON/JS で読込）"
-            : "（ファイルなし）";
+          folder.key === "blocks:active"
+            ? "（+JSON/JS で読込、またはフォルダに .json + .js を置いて再読込）"
+            : folder.key === "audio:active"
+              ? "（WAVをドロップすると audio/ に保存）"
+              : "（ファイルなし）";
         listWrap.appendChild(emptyLine);
       } else {
         for (const entry of folder.items) {
@@ -2151,7 +2179,7 @@ async function initDawStudio() {
             delB.addEventListener("click", async (e) => {
               e.stopPropagation();
               if (!window.confirm(`ブロック「${preset.name}」を削除しますか？`)) return;
-              await store.deletePreset(preset.id);
+              await store.deletePreset(preset.id, preset.projectId || store.activeProjectId);
               renderBrowserTree();
               scheduleSave();
             });
@@ -2227,63 +2255,113 @@ async function initDawStudio() {
     wavImportInput.value = "";
   });
 
-  // --- LOCAL FOLDER & PROJECTS TAB ---
+  // --- LOCAL FOLDER (MANDATORY) & PROJECTS TAB ---
   function updateLocalFsUi(message = "") {
     if (store.localFs.connected) {
       localFsBadge.textContent = `接続中: ${store.localFs.folderName}`;
       localFsBadge.className = "text-[10px] px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6E42]";
       localFsReload.classList.remove("hidden");
       localFsDisconnect.classList.remove("hidden");
+      localFsConnect.textContent = "別のフォルダに切替";
     } else {
-      localFsBadge.textContent = isLocalFsSupported() ? "ブラウザ保存" : "JSONモード";
-      localFsBadge.className = "text-[10px] px-1.5 py-0.5 rounded bg-[#EDEDEA] text-[#737370]";
+      localFsBadge.textContent = "未接続";
+      localFsBadge.className = "text-[10px] px-1.5 py-0.5 rounded bg-[#FEE2E2] text-[#B91C1C]";
       localFsReload.classList.add("hidden");
       localFsDisconnect.classList.add("hidden");
+      localFsConnect.textContent = "フォルダを接続";
     }
     if (message) localFsStatus.textContent = message;
     saveStatusEl.textContent = formatSavedLabel();
   }
 
-  localFsConnect.addEventListener("click", async () => {
-    try {
-      localFsStatus.textContent = "フォルダを接続中...";
-      const res = await store.connectLocalFolder(async (af) => {
-        await audioEngine.decodeAndStore(af.id, af.data, af.name);
-      });
-      loadProjectIntoEngine(store.getActiveProject());
-      updateLocalFsUi(
-        `接続完了 (${res.folderName}): projects/・blocks/（${res.totalBlocks}件の .json + .js）を同期しました`
-      );
-    } catch (err) {
-      if (err && err.name === "AbortError") {
-        localFsStatus.textContent = "";
-      } else {
-        localFsStatus.textContent = err.message || String(err);
-      }
+  // Full-screen gate: the app cannot be used until a local folder is connected.
+  function showFolderGate(message = "") {
+    if (!folderGate) return;
+    folderGate.classList.remove("hidden");
+    folderGate.classList.add("flex");
+    const supported = isLocalFsSupported();
+    if (gateUnsupported) gateUnsupported.classList.toggle("hidden", supported);
+    if (gatePickBtn) gatePickBtn.classList.toggle("hidden", !supported);
+    const remembered = supported ? store.rememberedHandle : null;
+    if (gateReconnectBtn) {
+      gateReconnectBtn.classList.toggle("hidden", !remembered);
+      if (remembered) gateReconnectBtn.textContent = `前回のフォルダ「${remembered.name}」に再接続`;
     }
+    if (gatePickBtn) {
+      gatePickBtn.textContent = remembered ? "別のフォルダを選ぶ" : "ワークスペースフォルダを選ぶ";
+    }
+    if (gateStatus) gateStatus.textContent = message;
+  }
+
+  function hideFolderGate() {
+    if (!folderGate) return;
+    folderGate.classList.add("hidden");
+    folderGate.classList.remove("flex");
+  }
+
+  function syncFolderGate(message = "") {
+    if (store.connected) hideFolderGate();
+    else showFolderGate(message);
+  }
+
+  function describeLoadResult(res, verb) {
+    return `${verb} (${res.folderName}): プロジェクト ${res.loadedProjects}件 / ブロック ${res.totalBlocks}件 / 音声 ${res.loadedAudio}件`;
+  }
+
+  async function afterFolderLoaded(res, verb) {
+    loadProjectIntoEngine(store.getActiveProject());
+    const msg = describeLoadResult(res, verb);
+    updateLocalFsUi(msg);
+    hideFolderGate();
+    projIoStatus.textContent = msg;
+  }
+
+  async function runFolderAction(action, verb, statusTarget) {
+    try {
+      if (statusTarget) statusTarget.textContent = "フォルダを読み込み中...";
+      const res = await action();
+      await afterFolderLoaded(res, verb);
+      return true;
+    } catch (err) {
+      const msg = err && err.name === "AbortError" ? "" : (err && err.message) || String(err);
+      if (statusTarget) statusTarget.textContent = msg;
+      if (!store.connected) showFolderGate(msg);
+      return false;
+    }
+  }
+
+  if (gatePickBtn) {
+    gatePickBtn.addEventListener("click", () =>
+      runFolderAction(() => store.connectLocalFolder(decodeAudioFromFolder), "接続完了", gateStatus)
+    );
+  }
+  if (gateReconnectBtn) {
+    gateReconnectBtn.addEventListener("click", () =>
+      runFolderAction(() => store.reconnectRememberedFolder(decodeAudioFromFolder), "再接続完了", gateStatus)
+    );
+  }
+
+  localFsConnect.addEventListener("click", async () => {
+    if (store.connected) await saveNow();
+    await runFolderAction(() => store.connectLocalFolder(decodeAudioFromFolder), "接続完了", localFsStatus);
   });
 
   localFsReload.addEventListener("click", async () => {
-    try {
-      localFsStatus.textContent = "ローカルフォルダを再読込中...";
-      const prevFrame = Math.round(ui.floatFrame);
-      const res = await store.reloadLocalFolder(async (af) => {
-        await audioEngine.decodeAndStore(af.id, af.data, af.name);
-      });
-      loadProjectIntoEngine(store.getActiveProject());
+    const prevFrame = Math.round(ui.floatFrame);
+    const ok = await runFolderAction(() => store.reloadLocalFolder(decodeAudioFromFolder), "再読込完了", localFsStatus);
+    if (ok) {
       ui.floatFrame = Math.min(timeline.totalFrames, prevFrame);
       renderAtFrame(ui.floatFrame);
-      updateLocalFsUi(
-        `再読込完了 (${res.folderName}): ブロック ${res.loadedBlocks}件 / プロジェクト ${res.loadedProjects}件`
-      );
-    } catch (err) {
-      localFsStatus.textContent = err.message || String(err);
     }
   });
 
-  localFsDisconnect.addEventListener("click", () => {
-    store.localFs.disconnect();
-    updateLocalFsUi("フォルダ接続を解除しました（ブラウザ保存は継続）");
+  localFsDisconnect.addEventListener("click", async () => {
+    if (!window.confirm("フォルダ接続を解除しますか？（ブラウザには何も残りません）")) return;
+    await saveNow();
+    await store.disconnectLocalFolder({ forget: true });
+    loadProjectIntoEngine(store.getActiveProject());
+    updateLocalFsUi("フォルダ接続を解除しました");
+    showFolderGate("フォルダ接続を解除しました。続けるにはフォルダを選んでください。");
   });
 
   function renderProjectPanel() {
@@ -2325,33 +2403,62 @@ async function initDawStudio() {
   }
 
   projNewBtn.addEventListener("click", async () => {
+    if (!store.connected) return showFolderGate("フォルダを接続してください");
     await saveNow();
-    const id = slugifyId("mv", "proj");
-    const blank = createBlankProjectData(id, `新規プロジェクト ${Object.keys(store.projects).length + 1}`);
-    store.putProject(blank);
-    loadProjectIntoEngine(blank);
-    await store.persist();
+    try {
+      const blank = await store.createNewProject();
+      loadProjectIntoEngine(blank);
+      await persistSafely();
+      projIoStatus.textContent = `projects/${blank.id}/ を作成しました`;
+    } catch (err) {
+      projIoStatus.textContent = err.message || String(err);
+    }
   });
 
   projDupBtn.addEventListener("click", async () => {
+    if (!store.connected) return showFolderGate("フォルダを接続してください");
     await saveNow();
-    const copy = JSON.parse(JSON.stringify(daw.serialize()));
-    copy.id = slugifyId(copy.title, "proj");
-    copy.title = `${copy.title} コピー`;
-    store.putProject(copy);
-    loadProjectIntoEngine(copy);
-    await store.persist();
+    try {
+      const { project: copy, srcProjectId } = await store.duplicateProject(daw.serialize());
+      // Reuse decoded audio buffers under the new project-scoped audio ids
+      const srcAudio = store.audioByProject[srcProjectId] || {};
+      for (const meta of Object.values(srcAudio)) {
+        const entry = audioEngine.getMeta(meta.id);
+        const newId = `audio-${copy.id}::${meta.name}`;
+        if (entry && !audioEngine.hasBuffer(newId)) audioEngine.buffers.set(newId, { ...entry });
+      }
+      loadProjectIntoEngine(copy);
+      await persistSafely();
+      projIoStatus.textContent = `projects/${copy.id}/ に複製しました`;
+    } catch (err) {
+      projIoStatus.textContent = err.message || String(err);
+    }
   });
 
   projDelBtn.addEventListener("click", async () => {
+    if (!store.connected) return showFolderGate("フォルダを接続してください");
+    if (store.localFs.singleProjectMode) {
+      projIoStatus.textContent = "単一プロジェクトフォルダ接続中は削除できません";
+      return;
+    }
     if (Object.keys(store.projects).length <= 1) {
       projIoStatus.textContent = "最後の1件は削除できません";
       return;
     }
-    if (!window.confirm(`「${daw.title}」を削除しますか？`)) return;
-    await store.deleteProject(store.activeProjectId);
-    loadProjectIntoEngine(store.getActiveProject());
-    await store.persist();
+    const pid = store.activeProjectId;
+    if (!window.confirm(`「${daw.title}」を削除しますか？\nprojects/${pid}/ フォルダ（blocks/・audio/ を含む）ごと削除されます。`)) return;
+    try {
+      if (ui.saveTimer) {
+        clearTimeout(ui.saveTimer);
+        ui.saveTimer = null;
+      }
+      await store.deleteProject(pid);
+      loadProjectIntoEngine(store.getActiveProject());
+      await persistSafely();
+      projIoStatus.textContent = `projects/${pid}/ を削除しました`;
+    } catch (err) {
+      projIoStatus.textContent = err.message || String(err);
+    }
   });
 
   projTitleInput.addEventListener("change", () => {
@@ -2746,7 +2853,8 @@ async function initDawStudio() {
     });
   }
 
-  updateLocalFsUi();
+  updateLocalFsUi(store.connected ? `接続中: ${store.localFs.folderName}` : "");
+  syncFolderGate();
   renderDawTracks();
   renderInspector();
   renderBrowserTree();
